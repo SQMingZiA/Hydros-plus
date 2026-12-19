@@ -10,6 +10,7 @@ fun FeedbackSettingsScreen(
     settings: FeedbackSettings,
     onHaptic: (Boolean) -> Unit,
     onReduceMotion: (Boolean) -> Unit,
+    onKeepScreenOn: (Boolean) -> Unit = {},
     onWaterAnimation: (Boolean) -> Unit = {},
 ) {
     val haptics = rememberHydrosHaptics()
@@ -25,6 +26,15 @@ fun FeedbackSettingsScreen(
                 icon = R.drawable.ic_vibration,
                 checked = settings.hapticFeedbackEnabled,
                 onCheckedChange = onHaptic
+            )
+        }
+        Section("用水") {
+            SwitchRow(
+                title = "用水时保持亮屏",
+                supporting = "仅在用水页面生效，离开后恢复系统休眠设置",
+                icon = R.drawable.ic_display_settings,
+                checked = settings.keepWaterScreenOn,
+                onCheckedChange = onKeepScreenOn
             )
         }
         Section("动画") {

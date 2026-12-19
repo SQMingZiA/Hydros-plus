@@ -53,6 +53,7 @@ data class HydrosUiState(val initializing: Boolean = true, val signedIn: Boolean
     val walletError: String? = null, val billsError: String? = null, val message: String? = null, val working: Boolean = false, val startingWater: Boolean = false,
     val postSessionDestination: PostSessionDestination = PostSessionDestination.BILL,
     val resolvingPostSessionDestination: Boolean = false, val postSessionBillId: String? = null,
+    val recentReceipt: WaterReceipt? = null,
     val demoMode: Boolean = false, val liquidGlass: Boolean = true,
     /** 启动时是否自动检查新版本。 */ val updateCheckEnabled: Boolean = true,
     /** 系统通知偏好：总开关 + 分类开关。 */ val notificationSettings: NotificationSettings = NotificationSettings(),
@@ -343,7 +344,8 @@ class HydrosViewModel(
             val history = billHistory.state.value
             mutable.update { it.copy(month = history.month, billType = history.type,
                 bills = history.bills, loadingBills = history.loading, billsError = history.error?.let(::friendly),
-                resolvingPostSessionDestination = false, postSessionBillId = bill?.id) }
+                resolvingPostSessionDestination = false, postSessionBillId = bill?.id,
+                recentReceipt = bill?.let { WaterReceipt.from(it, session) }) }
         }
     }
     suspend fun acknowledgeReauthentication(id: Long) {
@@ -604,6 +606,9 @@ class HydrosViewModel(
         updateFeedback { it.copy(reduceMotionEnabled = enabled) }
     }
     /** 关闭用水动画后，设备改为点击即开始使用，不再需要长按。 */
+    fun keepWaterScreenOn(enabled: Boolean) {
+        updateFeedback { it.copy(keepWaterScreenOn = enabled) }
+    }
     fun waterAnimationDisabled(enabled: Boolean) {
         updateFeedback { it.copy(waterAnimationDisabled = enabled) }
     }
@@ -913,7 +918,8 @@ class HydrosViewModel(
                 time = now,
                 consumeDate = now.toString(),
                 orderNo = "demo-" + now.toLocalTime().toSecondOfDay(),
-                durationText = "演示用水",
+                durationText = elapsed(((System.currentTimeMillis() - session.startedAt) / 1000).coerceAtLeast(0)),
+                waterMilliLiters = 1200L,
             )
             demoSession = null
             mutable.update { current ->
@@ -923,6 +929,8 @@ class HydrosViewModel(
                     session = null,
                     working = false,
                     bills = bills,
+                    postSessionBillId = bill.id.takeIf { current.postSessionDestination == PostSessionDestination.BILL },
+                    recentReceipt = WaterReceipt.from(bill, session.copy(orderNo = bill.orderNo.orEmpty(), endedAt = System.currentTimeMillis())),
                     wallet = current.wallet.copy(totalMilli = (current.wallet.totalMilli ?: 0L) - bill.amountMilli!!),
                     walletLoaded = true,
                     waterUsage = WaterUsageReport.of(bills, YearMonth.from(now), limit),

@@ -638,71 +638,33 @@ fun BillDetailScreen(
     error: String? = null,
     onRetry: () -> Unit = {},
     backLabel: String = "返回钱包",
+    receipt: WaterReceipt? = null,
 ) {
     SnackbarMessage(if (bill == null && error == null) "未找到账单，请返回${backLabel.removePrefix("返回")}查看其他记录" else null)
     PageColumn {
         error?.let { InlineState("账单详情未更新", it, action = "重新查询", onAction = onRetry) }
         if (bill == null) SecondaryAction(backLabel, onClick = onWallet)
         else {
-            // 账单头部居中：状态 + 金额 + 设备/渠道名，消费与充值共用同一版式。
-            GlassPanel(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        if (bill.recharge) "充值完成" else if (bill.amountMilli == null) "消费金额待查询" else "消费已结算",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        (if (bill.recharge) "+" else "−") + " ¥" + money(bill.amountCents),
-                        style = MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        bill.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (!bill.recharge && bill.location.isNotBlank()) {
-                        Text(
-                            bill.location,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center
-                        )
+            if (!bill.recharge) {
+                WaterBillContent(bill, receipt, durationPending)
+            } else {
+                GlassPanel(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("充值完成", style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("+ ¥" + money(bill.amountCents), style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold)
+                        Text(bill.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     }
                 }
-            }
-
-            Section("详情") {
-                if (bill.recharge) {
+                Section("详情") {
                     InfoRow("支付方式", bill.location.ifBlank { "—" })
                     SubtleDivider()
-                }
-                // 项目与位置已在账单头部展示，这里不再重复一次。
-                InfoRow("时间", bill.time.toLocalDate().toString() + " " + bill.time.toLocalTime().withNano(0))
-                if (!bill.recharge && (bill.durationText != null || durationPending)) {
+                    InfoRow("时间", bill.time.toLocalDate().toString() + " " + bill.time.toLocalTime().withNano(0))
                     SubtleDivider()
-                    InfoRow("使用时长", bill.durationText ?: "查询中…")
+                    InfoRow("订单编号", bill.id)
                 }
-                // 消费日期与时间同一天时只保留时间，避免同一日期出现两次。
-                if (!bill.recharge && bill.consumeDate.isNotBlank() && bill.consumeDate.take(10) != bill.time.toLocalDate().toString()) {
-                    SubtleDivider()
-                    InfoRow("消费日期", bill.consumeDate.take(10))
-                }
-                if (!bill.recharge) {
-                    bill.waterText?.let { water ->
-                        SubtleDivider()
-                        InfoRow("用水量", water)
-                    }
-                }
-                SubtleDivider()
-                InfoRow("订单编号", bill.id)
             }
             PrimaryAction(backLabel, onClick = onWallet)
         }

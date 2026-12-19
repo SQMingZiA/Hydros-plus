@@ -35,7 +35,8 @@ import javax.crypto.spec.SecretKeySpec
     val hapticFeedbackEnabled: Boolean = true,
     val reduceMotionEnabled: Boolean = false,
     /** 关闭长按取水的动画：开启后设备改为点击即开始使用。 */
-    val waterAnimationDisabled: Boolean = false
+    val waterAnimationDisabled: Boolean = false,
+    val keepWaterScreenOn: Boolean = true
 )
 /**
  * 通知偏好：一个总开关 + 按主题细分的开关。

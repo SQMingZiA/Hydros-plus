@@ -694,7 +694,8 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                             HydrosPage("反馈设置", onBack = { back() }) {
                                 FeedbackSettingsScreen(state.feedback, onHaptic = model::hapticFeedback,
                                     onReduceMotion = model::reduceMotion,
-                                    onWaterAnimation = model::waterAnimationDisabled)
+                                    onWaterAnimation = model::waterAnimationDisabled,
+                                    onKeepScreenOn = model::keepWaterScreenOn)
                             }
                         }
                         composable("display") {
@@ -1058,6 +1059,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                                 val detailSync = billId?.let { state.billDetailSync[it] }
                                 BillDetailScreen(
                                     bill = currentBill,
+                                    receipt = state.recentReceipt?.takeIf { billFromSession && it.id == billId },
                                     onWallet = { if (state.reauthentication == null) { if (billFromSession) goHome() else nav.popBackStack("home", inclusive = false) } },
                                     backLabel = if (billFromSession) "返回首页" else "返回钱包",
                                     durationPending = currentBill != null && !currentBill.recharge &&
