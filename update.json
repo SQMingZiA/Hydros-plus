@@ -1,6 +1,20 @@
 {
-  "generated_at": "2026-12-19T02:44:12Z",
+  "generated_at": "2026-12-19T08:25:38Z",
   "releases": [
+    {
+      "version": "1.5.6",
+      "tag": "v1.5.6",
+      "name": "Hydros+ 1.5.6",
+      "published_at": "2026-12-19T08:25:38Z",
+      "notes": "## Hydros+ 1.5.6\r\n\r\n- 用水结束后的账单详情集中显示实付金额、使用时长和用水量。订单匹配时补充设备、起止时间与预扣金额。仅在账单提供金额和有效水量时展示平均每升费用。\r\n- 用水页增加水纹与气泡动效，支持减少动画。默认保持亮屏，可在「我的 → 反馈设置 → 用水时保持亮屏」关闭，离开用水页恢复原设置。\r\n\r\n适用于 Android 12 及以上的 arm64-v8a 设备。下载 Hydros-plus-1.5.6-release.apk 安装。\r\n",
+      "assets": [
+        {
+          "name": "Hydros-plus-1.5.6-release.apk",
+          "size": 16610592,
+          "sha256": "951871c84285c8ba2f9e382608a3e1ddc794f247200da48c2b1f84a4b4b9f6cb"
+        }
+      ]
+    },
     {
       "version": "1.5.5",
       "tag": "v1.5.5",
