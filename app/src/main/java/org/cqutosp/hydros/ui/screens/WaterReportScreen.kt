@@ -163,6 +163,10 @@ fun WaterReportScreen(
                 InfoRow("用水量", water)
             }
             SubtleDivider(horizontalPadding = 0.dp)
+            if (report.sessionCount > 0) {
+                InfoRow("次均支出", "¥ " + money(report.totalCents / report.sessionCount))
+                SubtleDivider(horizontalPadding = 0.dp)
+            }
             InfoRow("日均支出", "¥ " + money(report.dailyAverageCents))
             SubtleDivider(horizontalPadding = 0.dp)
             InfoRow("有支出天数", report.activeDays.toString() + " 天 · 单日均 ¥" + money(report.activeDailyAverageCents))
@@ -182,8 +186,11 @@ fun WaterReportScreen(
         }
 
         // 2) 每日用水热力图：以“天”为计量单位。
-        Section("本月用水热力图") {
-            WaterHeatmap(report)
+        Section("用水明细") {
+            var chart by remember { mutableStateOf(0) }
+            SegmentedControl(listOf("日历", "趋势", "用途"), chart, { chart = it })
+            Spacer(Modifier.height(12.dp))
+            if (chart == 0) WaterHeatmap(report) else UsageCharts(report, chart == 1)
         }
 
         // 3) 预计本月：只对当前自然月有意义，历史月份不展示。
@@ -524,17 +531,19 @@ fun WaterReportShareAction(report: WaterUsageReport, limitCents: Long?) {
     val snackbar = LocalHydrosSnackbar.current
     val primary = MaterialTheme.colorScheme.primary.toArgb()
     var sharing by remember { mutableStateOf(false) }
-    GlassIconButton(
-        onClick = {
-            if (sharing) return@GlassIconButton
-            sharing = true
+    var choosing by remember { mutableStateOf(false) }
+    fun export(compact: Boolean) {
+        choosing = false
+        if (sharing) return
+        sharing = true
+
             scope.launch {
                 val bitmap = withContext(Dispatchers.Default) {
                     runCatching {
                         WaterReportPoster.render(
                             report = report,
                             limitCents = limitCents?.takeIf { it > 0 },
-                            primary = primary,
+                            primary = primary, compact = compact,
                         )
                     }.getOrNull()
                 }
@@ -547,7 +556,13 @@ fun WaterReportShareAction(report: WaterUsageReport, limitCents: Long?) {
                     WaterReportPoster.share(context, uri)
                 }
             }
-        },
+    }
+    if (choosing) HydrosBottomSheet("导出用水报告", "图片将保存到相册，不含姓名和设备编号。", { choosing = false }) {
+        SecondaryAction("精简版", modifier = Modifier.weight(1f)) { export(true) }
+        PrimaryAction("完整长图", modifier = Modifier.weight(1f)) { export(false) }
+    }
+    GlassIconButton(
+        onClick = { if (!sharing && report.loaded) choosing = true },
         description = "保存长图并分享",
         size = 36.dp,
     ) {

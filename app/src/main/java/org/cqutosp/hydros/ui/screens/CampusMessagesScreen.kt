@@ -1,6 +1,12 @@
 package org.cqutosp.hydros.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.remember
+import org.cqutosp.hydros.ui.components.LocalLiquidGlassInset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +61,11 @@ fun CampusMessagesScreen(
 ) {
     val readSet = readRevisions.toSet()
     val unread = messages.count { it.revision !in readSet }
-    PageColumn {
+    val inset = LocalLiquidGlassInset.current
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    LazyColumn(Modifier.widthIn(max = 560.dp).fillMaxSize(),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = inset + 24.dp)) {
+        item("summary") {
         error?.let { InlineState("消息同步失败", it, action = "重新同步", onAction = onRefresh) }
 
         Row(
@@ -86,14 +96,16 @@ fun CampusMessagesScreen(
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
             }
         }
-        if (loaded && messages.isEmpty() && error == null) {
+        if (loaded && !loading && messages.isEmpty() && error == null) {
             InlineState(
                 "还没有校园通知",
                 icon = R.drawable.ic_message_circle,
             )
         }
 
-        messages.forEach { message ->
+        }
+        itemsIndexed(messages, key = { index, message -> "notice-$index-" + message.revision }) { index, message ->
+            if (index > 0) SubtleDivider(horizontalPadding = 0.dp)
             MessageRow(
                 message = message,
                 unread = message.revision !in readSet,
@@ -101,6 +113,7 @@ fun CampusMessagesScreen(
             )
         }
 
+    }
     }
     LaunchedEffect(Unit) { if (!loaded && !loading) onRefresh() }
 }
@@ -113,36 +126,28 @@ private fun MessageRow(message: CampusMessage, unread: Boolean, onClick: () -> U
             .fillMaxWidth()
             .heightIn(min = 72.dp)
             .hydrosPressable { haptics.light(); onClick() }
-            .padding(vertical = 14.dp),
+            .padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (unread) Box(
-                Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
-            )
-            Text(
-                message.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                message.publishedLabel.substringBefore(' '),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        val colors = MaterialTheme.colorScheme
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (unread) {
+                Box(Modifier.size(7.dp).clip(CircleShape).background(colors.primary))
+                Text("未读", style = MaterialTheme.typography.labelSmall, color = colors.primary)
+            }
+            Text(message.publishedLabel, style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Glyph(R.drawable.ic_chevron, modifier = Modifier.size(14.dp), tint = colors.onSurfaceVariant)
         }
-        val summary = htmlToPlainText(message.summary.ifBlank { message.body })
-        if (summary.isNotBlank()) {
-            Text(
-                summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-            )
+        Text(message.title, style = MaterialTheme.typography.titleMedium, lineHeight = 23.sp,
+            fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Medium,
+            color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        val summary = remember(message) {
+            htmlToPlainText(message.summary.ifBlank { message.body }).trim()
+                .replace(Regex("""\s+"""), " ").removePrefix(message.title).trimStart(' ', '：', ':')
         }
+        if (summary.isNotBlank()) Text(summary, style = MaterialTheme.typography.bodyMedium,
+            lineHeight = 21.sp, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

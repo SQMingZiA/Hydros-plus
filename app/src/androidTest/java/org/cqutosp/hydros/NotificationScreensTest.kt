@@ -96,7 +96,7 @@ class NotificationScreensTest {
         ui.setContent { HydrosTheme { HydrosSnackbarProvider { Surface {
             val updates = AppUpdateUiState(error = "检查失败，请检查网络后重试")
             HydrosNotificationEffects(HydrosUiState(), updates, {}, {}, {}, { checks++ }, showUpdateErrors = false)
-            SoftwareUpdateScreen(updates) { checks++ }
+            SoftwareUpdateScreen(updates, onCheck = { checks++ })
         } } } }
         ui.onAllNodesWithText("检查失败，请检查网络后重试").assertCountEquals(1)
         ui.onNodeWithText("重试").performClick()

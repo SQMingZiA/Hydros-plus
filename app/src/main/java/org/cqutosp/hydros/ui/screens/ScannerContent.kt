@@ -240,7 +240,7 @@ internal fun ScanContent(
         if (cameraGranted) preview(Modifier.fillMaxSize())
         if (cameraLive) {
             if (busy) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
-            ScanOverlay(Modifier.fillMaxSize())
+            ScanOverlay(Modifier.fillMaxSize(), if (busy) cameraStatus.focus else null)
             // 双指捏合缩放：只消费两指手势，单指事件不消费，继续交给相机预览做点击对焦。
             Box(
                 modifier = Modifier
@@ -329,7 +329,8 @@ internal fun ScanContent(
                 onRescan = onRescan,
             )
             Text(
-                text = "将设备上的二维码放入框内，即可自动连接",
+                text = if (scanning && cameraStatus.lowLight && cameraStatus.hasFlash && !cameraStatus.torchOn)
+                    "光线较暗，可打开右下角的手电筒" else "将设备上的二维码放入框内，即可自动连接",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.8f),
                 textAlign = TextAlign.Center,
@@ -709,7 +710,10 @@ private fun ScanCameraNotice(
  * 不画整圈边框，取景窗口为屏幕宽度的 76%、垂直居中偏上。
  */
 @Composable
-private fun ScanOverlay(modifier: Modifier) {
+private fun ScanOverlay(modifier: Modifier, focus: QrFocus?) {
+    val lock by androidx.compose.animation.core.animateFloatAsState(
+        if (focus == null) 0f else 1f, tween(if (LocalFeedbackSettings.current.reduceMotionEnabled) 0 else 180),
+        label = "qr-lock")
     // 减少动画效果时停在中间位置，不再循环滑动。
     val reduceMotion = LocalFeedbackSettings.current.reduceMotionEnabled
     val transition = rememberInfiniteTransition(label = "scan-line")
@@ -721,9 +725,13 @@ private fun ScanOverlay(modifier: Modifier) {
     )
     val progress = if (reduceMotion) 0.5f else moving
     Canvas(modifier) {
-        val side = min(size.width * 0.76f, size.height * 0.54f)
-        val left = (size.width - side) / 2f
-        val top = size.height * 0.19f
+        val base = min(size.width * 0.76f, size.height * 0.54f)
+        val scale = if (focus != null) maxOf(size.width / focus.width, size.height / focus.height) else 1f
+        val side = if (focus == null) base else base + lock * ((focus.side * scale * 1.15f).coerceIn(base * 0.24f, base) - base)
+        val dx = if (focus == null) 0f else (focus.x - focus.width / 2f) * scale
+        val dy = if (focus == null) 0f else (focus.y - focus.height / 2f) * scale
+        val left = ((size.width - side) / 2f + dx * lock).coerceIn(0f, size.width - side)
+        val top = (size.height * 0.19f * (1f-lock) + ((size.height - side) / 2f + dy) * lock).coerceIn(0f, size.height - side)
         val right = left + side
         val bottom = top + side
         // 四周压暗

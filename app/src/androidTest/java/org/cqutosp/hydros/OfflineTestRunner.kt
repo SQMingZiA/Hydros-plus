@@ -82,5 +82,6 @@ class OfflineTestApplication : HydrosApplication() {
 class OfflineAppDataControl : AppDataControl {
     var clearRequests = 0
     override suspend fun sizeBytes() = 2_621_440L
+    override fun clearCache() = true
     override fun clearAllData(): Boolean { clearRequests++; return true }
 }

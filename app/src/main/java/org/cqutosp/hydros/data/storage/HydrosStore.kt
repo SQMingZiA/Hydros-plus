@@ -26,9 +26,11 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+@Serializable data class HistoryLine(val time: String, val title: String, val cents: Long?, val liters: String?)
 @Serializable data class SavedAccount(val devices: List<DeviceUi> = emptyList(), val favorites: Set<String> = emptySet(),
     val recent: List<String> = emptyList(), val session: SessionUi? = null,
-    val deviceRemarks: Map<String, String> = emptyMap())
+    val deviceRemarks: Map<String, String> = emptyMap(),
+    val history: Map<String, String> = emptyMap())
 @Serializable data class FeedbackSettings(
     val hapticFeedbackEnabled: Boolean = true,
     val reduceMotionEnabled: Boolean = false,
@@ -75,6 +77,8 @@ interface HydrosStore {
     /** 本地是否仍存有凭证密文：用于区分"确实未登录"与"密文暂时解不出"。 */
     suspend fun hasStoredCredentials(): Boolean = false
     suspend fun lastAccount(): String? = null
+    suspend fun archive(key: String, month: String, rows: List<HistoryLine>) {}
+    suspend fun archives(key: String): Map<String,List<HistoryLine>> = emptyMap()
     suspend fun account(key: String): SavedAccount
     suspend fun updateAccount(key: String, transform: (SavedAccount) -> SavedAccount): SavedAccount
     suspend fun theme(): String
@@ -202,6 +206,19 @@ class PreferencesHydrosStore(context: Context) : HydrosStore {
     private fun decodeBackup(encoded: String?): Credentials? = try {
         encoded?.let { json.decodeFromString<Credentials>(backup.decrypt(it)) }
     } catch (_: Exception) { null }
+    override suspend fun archive(key: String, month: String, rows: List<HistoryLine>) {
+        val payload = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            secret.encrypt(json.encodeToString(rows))
+        }
+        updateAccount(key) { old ->
+            val all = old.history + (month to payload)
+            old.copy(history = all.keys.sortedDescending().take(24).associateWith { all.getValue(it) })
+        }
+    }
+    override suspend fun archives(key: String): Map<String,List<HistoryLine>> =
+        account(key).history.mapNotNull { (month, data) ->
+            runCatching { month to json.decodeFromString<List<HistoryLine>>(secret.decrypt(data)) }.getOrNull()
+        }.toMap()
     override suspend fun lastAccount()=read().lastAccount
     override suspend fun account(key: String) = read().accounts[key] ?: SavedAccount()
     override suspend fun updateAccount(key: String, transform: (SavedAccount) -> SavedAccount): SavedAccount {

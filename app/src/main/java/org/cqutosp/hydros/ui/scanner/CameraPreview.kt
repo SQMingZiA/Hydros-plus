@@ -28,7 +28,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
+internal data class QrFocus(val x: Float, val y: Float, val side: Float, val width: Int, val height: Int)
 internal data class CameraStatus(
+    val lowLight: Boolean = false,
+    val focus: QrFocus? = null,
     val ready: Boolean = false,
     val hasFlash: Boolean = false,
     val torchOn: Boolean = false,
@@ -122,6 +125,7 @@ internal fun CameraPreview(
             val lock = Any()
             var disposed = false
             var processing = false
+            var frames = 0
             var provider: ProcessCameraProvider? = null
             var decoder: com.google.mlkit.vision.barcode.BarcodeScanner? = null
             var bound: Camera? = null
@@ -183,9 +187,27 @@ internal fun CameraPreview(
                             else {
                                 processing = true
                                 try {
+                                    if (++frames % 8 == 0) {
+                                        val buf = image.planes[0].buffer.duplicate()
+                                        if (buf.remaining() >= 64) {
+                                            val dark = (0 until 64).sumOf { n ->
+                                                buf.get(buf.position() + n * (buf.remaining() / 64)).toInt() and 255
+                                            } < 64 * 48
+                                            main.execute { if (!disposed && status.lowLight != dark) publish(status.copy(lowLight = dark)) }
+                                        }
+                                    }
+                                    val rotated = image.imageInfo.rotationDegrees % 180 != 0
+                                    val w = if (rotated) image.height else image.width
+                                    val h = if (rotated) image.width else image.height
                                     scanner.process(InputImage.fromMediaImage(media, image.imageInfo.rotationDegrees))
                                         .addOnSuccessListener { codes ->
-                                            if (!disposed && latestScanning) latestCodes(codes.mapNotNull { it.rawValue })
+                                            if (!disposed && latestScanning) {
+                                                val box = codes.singleOrNull()?.boundingBox
+                                                val hit = box?.let { QrFocus(it.exactCenterX(), it.exactCenterY(),
+                                                    maxOf(it.width(), it.height()).toFloat(), w, h) }
+                                                if (status.focus != hit) publish(status.copy(focus = hit))
+                                                latestCodes(codes.mapNotNull { it.rawValue })
+                                            }
                                         }
                                         .addOnFailureListener { if (!disposed && latestScanning) latestFailure() }
                                         .addOnCompleteListener {

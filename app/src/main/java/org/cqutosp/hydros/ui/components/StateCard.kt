@@ -1,6 +1,7 @@
 package org.cqutosp.hydros.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.shape.CircleShape
@@ -29,7 +30,21 @@ fun InlineState(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         if (loading) {
-            CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.5.dp)
+            val slow = androidx.compose.runtime.produceState(false, title) {
+                kotlinx.coroutines.delay(3000)
+                value = true
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    repeat(2) { index ->
+                        Box(Modifier.fillMaxWidth(if (index == 0) 0.86f else 0.58f).height(12.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape))
+                    }
+                }
+            }
+            if (slow.value) Text("仍在等待响应，请检查网络连接", style = MaterialTheme.typography.bodySmall)
         } else if (icon != null) {
             IconTile(icon, tone = IconTone.PRIMARY, size = 46.dp, iconSize = 22.dp)
         }

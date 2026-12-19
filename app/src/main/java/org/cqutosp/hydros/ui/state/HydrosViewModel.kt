@@ -50,7 +50,7 @@ data class HydrosUiState(val initializing: Boolean = true, val signedIn: Boolean
     val walletLoading: Boolean = false, val walletLoaded: Boolean = false, val accountError: String? = null,
     val deviceActionError: String? = null,
     val billDetail: BillUi? = null, val billDetailSync: Map<String, BillDetailUi> = emptyMap(),
-    val walletError: String? = null, val billsError: String? = null, val message: String? = null, val working: Boolean = false,
+    val walletError: String? = null, val billsError: String? = null, val message: String? = null, val working: Boolean = false, val startingWater: Boolean = false,
     val postSessionDestination: PostSessionDestination = PostSessionDestination.BILL,
     val resolvingPostSessionDestination: Boolean = false, val postSessionBillId: String? = null,
     val demoMode: Boolean = false, val liquidGlass: Boolean = true,
@@ -87,10 +87,6 @@ class HydrosViewModel(
     private var demoSession: SessionUi? = null
     private val billHistory = BillHistory(graph.wallet, graph.auth.credentials, viewModelScope)
     private var walletGeneration = 0
-    /** 收藏设备在线状态的刷新节流，避免每次回到首页都逐台请求网关。 */
-    private var favoriteRefreshAt = 0L
-    /** 同一时间只保留一次收藏设备刷新，防止蓝牙扫描与云端查询叠在一起。 */
-    private var favoriteRefreshJob: Job? = null
     private val discovery = NearbyDiscovery(graph.nearbyScanner, graph.devices, graph.auth.credentials, viewModelScope)
     private val preparation = DevicePreparation(
         graph.auth, graph.devices, graph.sessions, graph.store, viewModelScope,
@@ -119,6 +115,15 @@ class HydrosViewModel(
                         billDetailSync = history.details.mapValues { (_, detail) ->
                             BillDetailUi(detail.fetching, detail.error?.let { failureFeedback(it, FailureOperation.DETAIL).text })
                         })
+                }
+                val owner = graph.auth.credentials.value
+                if (owner != null && history.type == BillType.CONSUMPTION && !history.loading &&
+                    history.error == null && history.bills.isNotEmpty()) {
+                    launch {
+                        try { archiveMonth(owner.key, history.month, history.bills) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { HydrosLog.log("archive", "离线账单暂不可用") }
+                    }
                 }
                 notifyWaterLimit()
                 // 同一月份里多出新账单时提醒一次；首次加载与切换月份不算新账单。
@@ -202,6 +207,7 @@ class HydrosViewModel(
                     stopDiscovery()
                     refreshJobs.forEach { it.cancel() }; refreshJobs.clear()
                     preparation.cancel()
+                    lowBalanceSent = false
                     walletGeneration++
                     if (authentication.reauthentication != null) {
                         mutable.update { it.copy(signedIn = false, reauthentication = authentication.reauthentication,
@@ -260,21 +266,25 @@ class HydrosViewModel(
                 }
                 // 只有会话真正切换（开始/结束）时才提醒，应用重启恢复同一条会话不算新事件。
                 val previousSession = prior
-                if (previousSession != null && value != null && value.device.id != previousSession.device.id) {
+                if (value?.stage == SessionStage.USING && (previousSession?.stage != SessionStage.USING || previousSession.startedAt != value.startedAt)) {
                     postNotification(NotificationTopic.DEVICE, "已开始使用 " + value.device.name,
                         value.device.location + " · 计时已开始", 0x4E03, "session")
                 }
-                if (previousSession != null && value == null) {
+                if (previousSession != null && value == null && previousSession.stage != SessionStage.OPENING) {
                     postNotification(NotificationTopic.DEVICE, "用水已结束",
                         previousSession.device.name + " 的使用已结束，账单会在结算后出现在钱包里", 0x4E04, "wallet")
                 }
+                val awaitingBill = finished != null && finished.stage != SessionStage.OPENING && mutable.value.postSessionDestination == PostSessionDestination.BILL
                 if(value == null || auth?.key == value.ownerKey || auth == null) mutable.update { current -> current.copy(
                     session=if (current.demoMode) demoSession ?: value else value,
-                    resolvingPostSessionDestination = if (value != null) false else current.resolvingPostSessionDestination,
+                    resolvingPostSessionDestination = if (value != null) false else awaitingBill || current.resolvingPostSessionDestination,
                     postSessionBillId = if (value == null) current.postSessionBillId else null) }
                 // Refresh first: the bill lookup replaces the list selection it may still be loading.
-                if(prior != null && value == null && auth != null) refresh()
-                if (finished != null && graph.store.postSessionDestination() == PostSessionDestination.BILL) {
+                if (prior != null && value == null && auth != null) {
+                    refreshJobs.forEach { it.cancel() }
+                    refresh()
+                }
+                if (finished != null && awaitingBill) {
                     graph.scope.launch {
                         postSessionNavigationDismissed = false
                         mutable.update { it.copy(resolvingPostSessionDestination = true) }
@@ -366,7 +376,7 @@ class HydrosViewModel(
         }
         val owner = graph.auth.credentials.value
         lastActionError = null
-        mutable.update { it.copy(working=true, message=null,
+        mutable.update { it.copy(working=true, startingWater = operation == FailureOperation.START, message=null,
             deviceActionError=if (operation == FailureOperation.START) null else it.deviceActionError) }
         return try { block(); true } catch(e: CancellationException) { throw e }
         catch(e: Exception) {
@@ -382,7 +392,7 @@ class HydrosViewModel(
             }
             false
         }
-        finally { mutable.update { it.copy(working=false) } }
+        finally { mutable.update { it.copy(working=false, startingWater=false) } }
     }
     suspend fun login(phone: String, secret: String, sms: Boolean): Boolean =
         action(operation = FailureOperation.LOGIN) { graph.auth.login(phone, secret, sms) }
@@ -718,6 +728,23 @@ class HydrosViewModel(
             }
         }
     }
+    fun moveFavorite(id: String, shift: Int) {
+        viewModelScope.launch {
+            val auth = graph.auth.credentials.value
+            fun reorder(ids: Set<String>): Set<String> {
+                val list = ids.toMutableList()
+                val from = list.indexOf(id)
+                if (from < 0) return ids
+                list.add((from + shift).coerceIn(list.indices), list.removeAt(from))
+                return list.toSet()
+            }
+            if (state.value.demoMode) mutable.update { it.copy(favoriteDeviceIds = reorder(it.favoriteDeviceIds)) }
+            else if (auth != null) action {
+                val saved = graph.store.updateAccount(auth.key) { it.copy(favorites = reorder(it.favorites)) }
+                if (graph.auth.credentials.value == auth) mutable.update { it.copy(favoriteDeviceIds = saved.favorites) }
+            }
+        }
+    }
     fun toggleFavorite(deviceId: String) {
         graph.scope.launch {
             action(operation = FailureOperation.FAVORITE) {
@@ -971,18 +998,38 @@ class HydrosViewModel(
         if (graph.sessions.session.value == null) return@launch
         action(allowRecovery = true, operation = FailureOperation.FINISH) { graph.ensureWatch(); graph.sessions.finish(graph.auth.credentials.value) }
     } }
+    private var recoveryProbe: Job? = null
+
     /** A foreground return may complete an interrupted read, but never replays a user command. */
     fun recoverQueries(visibleBillId: String? = null) {
         val current = state.value
         if (!current.signedIn || current.reauthentication != null || current.working) return
+        if (!current.demoMode && current.session?.stage in setOf(SessionStage.OPEN_UNCONFIRMED, SessionStage.CLOSE_UNCONFIRMED)
+            && recoveryProbe?.isActive != true) {
+            val auth = graph.auth.credentials.value
+            if (auth != null && current.session?.ownerKey == auth.key) {
+                graph.ensureWatch()
+                recoveryProbe = viewModelScope.launch {
+                    try {
+                        graph.sessions.reconcile(auth)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        HydrosLog.log("session", "状态核实暂未完成，保留会话等待监测")
+                    }
+                }
+            }
+        }
         if ((current.accountError != null || current.walletError != null || current.billsError != null) &&
             !current.walletLoading && !current.loadingBills && refreshJobs.none { it.isActive }) refresh()
         val detail = visibleBillId?.let { current.billDetailSync[it] }
         if (visibleBillId != null && detail?.error != null && detail.fetching != true)
             loadDetail(visibleBillId, force = true)
     }
+    private var lowBalanceSent = false
     fun refresh() {
         if (state.value.demoMode) { HydrosLog.log("demo", "演示模式下忽略刷新请求"); return }
+        if (refreshJobs.any { it.isActive }) return
         HydrosLog.log("refresh", "刷新账户、钱包与账单")
         val auth = graph.auth.credentials.value ?: return
         refreshJobs.removeAll { it.isCompleted }
@@ -999,7 +1046,13 @@ class HydrosViewModel(
             mutable.update { it.copy(walletError=null, walletLoading=true) }
             try {
                 val wallet=graph.wallet.load(auth)
-                if(graph.auth.credentials.value==auth && generation==walletGeneration) mutable.update { it.copy(wallet=wallet, walletLoaded=true, walletLoading=false, walletError=null) }
+                if (graph.auth.credentials.value == auth && generation == walletGeneration) {
+                    mutable.update { it.copy(wallet=wallet, walletLoaded=true, walletLoading=false, walletError=null) }
+                    val low = (wallet.totalCents ?: Long.MAX_VALUE) < 500L
+                    if (low && !lowBalanceSent && graph.appContext?.getSharedPreferences("experience", 0)?.getBoolean("low", true) == true)
+                        postNotification(NotificationTopic.BILLING, "余额低于 5 元", "用水前请确认余额是否充足", 1520, "wallet")
+                    lowBalanceSent = low
+                }
             } catch(e: CancellationException) { throw e } catch(e: Exception) {
                 if(graph.auth.credentials.value==auth && generation==walletGeneration) mutable.update { it.copy(walletError=failureFeedback(e, FailureOperation.WALLET).text, walletLoading=false) }
             }
@@ -1007,58 +1060,41 @@ class HydrosViewModel(
         billHistory.refresh()
         loadMessages()
     }
+    suspend fun archivedBills(fetchYear: Int? = null, progress: (Int) -> Unit = {}): Map<String,List<org.cqutosp.hydros.data.storage.HistoryLine>> {
+        val auth = graph.auth.credentials.value ?: return emptyMap()
+        if (state.value.demoMode) return emptyMap()
+        val saved = withContext(Dispatchers.IO) { graph.store.archives(auth.key) }
+        if (fetchYear != null) {
+            for (number in 1..12) {
+                val month = YearMonth.of(fetchYear, number)
+                if (month > YearMonth.now() || graph.auth.credentials.value != auth || state.value.demoMode) break
+                progress(number)
+                if (month.toString() in saved && month != YearMonth.now()) continue
+                try {
+                    val rows = graph.wallet.bills(auth, month.toString())
+                    if (graph.auth.credentials.value != auth) break
+                    archiveMonth(auth.key, month.toString(), rows)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { break }
+            }
+        }
+        val result = if (fetchYear == null) saved else withContext(Dispatchers.IO) { graph.store.archives(auth.key) }
+        return if (graph.auth.credentials.value == auth && !state.value.demoMode) result else emptyMap()
+    }
+
+    private suspend fun archiveMonth(key: String, month: String, bills: List<BillUi>) {
+        run {
+            val rows = bills.filter { !it.recharge && it.month.toString() == month }.map {
+                org.cqutosp.hydros.data.storage.HistoryLine(it.time.toString(), it.title, it.amountCents, it.waterText)
+            }
+            graph.store.archive(key, month, rows)
+        }
+    }
     fun loadMonth(month: String) = billHistory.selectMonth(month)
     fun selectBillType(type: BillType) = billHistory.selectType(type)
 
-    /**
-     * 回到首页时刷新收藏设备状态：先用蓝牙广播确认是否还在附近，再按 60 秒节流查询云端。
-     * 离开蓝牙范围立即置为离线；重新出现时马上核实一次在线状态。
-     */
-    fun refreshFavoriteDevices() {
-        val current = state.value
-        if (!current.signedIn || current.demoMode || current.reauthentication != null || current.session != null) return
-        val auth = graph.auth.credentials.value ?: return
-        val now = System.currentTimeMillis()
-        val cloudDue = now - favoriteRefreshAt >= 60_000
-        val targets = current.favoriteDeviceIds.mapNotNull { id -> current.devices.find { it.id == id } }
-            .filter { it.status != DeviceStatus.BUSY && it.id !in current.connectedDeviceIds }
-        if (targets.isEmpty()) return
-        if (favoriteRefreshJob?.isActive == true) return
-        if (cloudDue) favoriteRefreshAt = now
-        favoriteRefreshJob = viewModelScope.launch {
-            val presence = runCatching { graph.devices.presence(targets) }.getOrNull()
-            if (graph.auth.credentials.value != auth) return@launch
-            if (presence != null) {
-                mutable.update { latest ->
-                    latest.copy(devices = latest.devices.map { device ->
-                        if (presence[device.id] == false && device.status != DeviceStatus.OFFLINE) {
-                            device.copy(status = DeviceStatus.OFFLINE)
-                        } else device
-                    })
-                }
-            }
-            val returningIds = targets
-                .filter { presence?.get(it.id) == true && it.status == DeviceStatus.OFFLINE }
-                .map { it.id }
-                .toSet()
-            if (!cloudDue && returningIds.isEmpty()) return@launch
-            for (device in targets) {
-                if (!cloudDue && device.id !in returningIds) continue
-                try {
-                    val fresh = graph.devices.check(auth, device)
-                    if (graph.auth.credentials.value != auth) return@launch
-                    mutable.update { latest ->
-                        val next = if (presence?.get(fresh.id) == false) fresh.copy(status = DeviceStatus.OFFLINE) else fresh
-                        latest.copy(devices = latest.devices.map { if (it.id == next.id) next else it })
-                    }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // 单台查询失败不影响其他收藏设备，保留原有的离线/可用状态。
-                }
-            }
-        }
-    }
+    private val favorites = FavoriteRefresh(graph, mutable, viewModelScope)
+    fun refreshFavoriteDevices() = favorites.refresh()
 
     private val messageRepository: org.cqutosp.hydros.data.messages.MessageRepository? by lazy {
         graph.transport?.let { org.cqutosp.hydros.data.messages.RealMessageRepository(it) }

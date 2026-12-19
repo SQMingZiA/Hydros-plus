@@ -73,7 +73,9 @@ class SessionWatchServiceTest {
                 }
                 assertTrue("服务应自行恢复并查询订单",monitored.await(5,TimeUnit.SECONDS))
                 assertEquals(credentials,auth.credentials.value)
-                context.startService(Intent(context,SessionWatchService::class.java).setAction("finish"))
+                val sessionStart = requireNotNull(sessions.session.value).startedAt
+                context.startService(Intent(context,SessionWatchService::class.java).setAction("finish")
+                    .setData(android.net.Uri.parse("hydros:finish/" + sessionStart)))
                 assertTrue("通知操作应使用恢复后的订单结算",settled.await(5,TimeUnit.SECONDS))
                 instrumentation.waitForIdleSync()
                 assertNull(sessions.session.value)

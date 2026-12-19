@@ -64,8 +64,10 @@ fun Modifier.liquidBackdropSource(state: LiquidBackdropState): Modifier =
             target.record(density = this, layoutDirection = layoutDirection, size = IntSize(w, h)) {
                 this@drawWithContent.drawContent()
             }
+            drawLayer(target)
+        } else {
+            drawContent()
         }
-        drawContent()
     }
 
 /** 记录采样层在窗口中的位置。 */
@@ -168,9 +170,9 @@ fun DrawScope.drawLiquidGlassBallTint(
         drawRect(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    lerp(brandStart, Color.White, if (dark) 0.30f else 0.62f).copy(alpha = 0.88f),
-                    brandStart.copy(alpha = 0.82f),
-                    lerp(brandEnd, Color.Black, 0.18f).copy(alpha = 0.86f)
+                    lerp(brandStart, Color.White, if (dark) 0.30f else 0.62f).copy(alpha = 0.55f),
+                    brandStart.copy(alpha = 0.62f),
+                    lerp(brandEnd, Color.Black, 0.18f).copy(alpha = 0.74f)
                 ),
                 center = Offset(size.width * 0.34f, size.height * 0.28f),
                 radius = size.maxDimension * 0.9f
@@ -304,12 +306,20 @@ fun DrawScope.drawLiquidDroplet(
     val radius = height / 2f
     val rect = RoundRect(left, top, left + width, top + height, CornerRadius(radius))
     val body = Path().apply { addRoundRect(rect) }
-    // 简洁版药丸：一层白色渐变 + 一条细边，不再画投影、顶部弧光与底部冷色折射。
+    val lift = if (liquid) glow.coerceIn(0f, 1f) else 0f
     clipPath(body) {
+        if (liquid) {
+            val x = left + width * (0.25f + 0.5f * (left / size.width).coerceIn(0f, 1f))
+            drawPath(body, Brush.radialGradient(listOf(Color.White.copy(alpha = 0.19f + lift * 0.19f),
+                Color.Transparent), Offset(x, top), height * 0.85f))
+            drawPath(body, Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.035f)),
+                top, top + height), style = Stroke(3.dp.toPx()))
+        }
+        if (!dark) drawPath(body, Color(0xFF24334A).copy(alpha = 0.11f - lift * 0.045f))
         drawRect(
             brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (dark) 0.16f else if (liquid) 0.46f else 0.96f),
-                1f to Color.White.copy(alpha = if (dark) 0.06f else if (liquid) 0.24f else 0.90f)
+                0f to Color.White.copy(alpha = if (dark) 0.16f else if (liquid) 0.24f else 0.96f),
+                1f to Color.White.copy(alpha = if (dark) 0.06f else if (liquid) 0.12f else 0.90f)
             ),
             topLeft = Offset(left, top),
             size = Size(width, height)
@@ -317,8 +327,11 @@ fun DrawScope.drawLiquidDroplet(
     }
     drawPath(
         path = body,
-        color = Color.White.copy(alpha = if (dark) 0.18f else 0.66f),
-        style = Stroke(width = 0.8.dp.toPx())
+        brush = Brush.linearGradient(
+            listOf(Color.White.copy(alpha = 0.8f), Color.White.copy(alpha = 0.10f),
+                Color.Black.copy(alpha = 0.035f), Color.White.copy(alpha = 0.65f)),
+            start = Offset(left, top), end = Offset(left + width, top + height)),
+        style = Stroke(width = (0.85f + lift * 0.65f).dp.toPx())
     )
 }
 

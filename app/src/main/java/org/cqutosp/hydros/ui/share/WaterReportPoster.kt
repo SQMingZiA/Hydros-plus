@@ -48,17 +48,23 @@ object WaterReportPoster {
         limitCents: Long?,
         primary: Int,
         generatedAt: LocalDateTime = LocalDateTime.now(),
+        compact: Boolean = false,
     ): Bitmap {
         // 第一遍：空画布，只测量内容高度。
         val measure = Poster(null, primary)
-        measure.layout(report, limitCents, generatedAt)
-        val height = measure.height().coerceIn(1200, MAX_HEIGHT)
+        measure.layout(report, limitCents, generatedAt, compact)
+        val height = measure.height().coerceAtMost(MAX_HEIGHT)
 
         val bitmap = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(WHITE)
         // 第二遍：真实落笔，排版与第一遍逐像素一致。
-        Poster(canvas, primary).layout(report, limitCents, generatedAt)
+        if (measure.height() > height) {
+            val scale = height.toFloat() / measure.height()
+            canvas.translate(WIDTH * (1f - scale) / 2f, 0f)
+            canvas.scale(scale, scale)
+        }
+        Poster(canvas, primary).layout(report, limitCents, generatedAt, compact)
         return bitmap
     }
 
@@ -73,11 +79,18 @@ object WaterReportPoster {
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-        resolver.openOutputStream(uri)?.use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        uri
+        try {
+            checkNotNull(resolver.openOutputStream(uri)).use { out ->
+                check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            check(resolver.update(uri, values, null, null) > 0)
+            uri
+        } catch (error: Exception) {
+            resolver.delete(uri, null, null)
+            throw error
+        }
     }.getOrNull()
 
     fun share(context: Context, uri: Uri) {
@@ -101,7 +114,7 @@ object WaterReportPoster {
         /** 当前内容底边的纵坐标（已含底部留白）。 */
         fun height(): Int = (y + MARGIN).toInt()
 
-        fun layout(report: WaterUsageReport, limitCents: Long?, generatedAt: LocalDateTime) {
+        fun layout(report: WaterUsageReport, limitCents: Long?, generatedAt: LocalDateTime, compact: Boolean) {
             header(report)
             amountCard(report)
             if (!report.loaded) {
@@ -116,6 +129,29 @@ object WaterReportPoster {
                 return
             }
             overview(report)
+            val days = report.dailyUsages
+            if (days.size > 1) {
+                section("每日支出趋势")
+                val max = days.maxOf { it.cents }.coerceAtLeast(1)
+                val path = android.graphics.Path()
+                days.forEachIndexed { i, day ->
+                    val x = MARGIN + CONTENT * i / days.lastIndex
+                    val line = y + 156f * (1f - day.cents.toFloat() / max)
+                    if (i == 0) path.moveTo(x, line) else path.lineTo(x, line)
+                }
+                shapePaint.reset()
+                shapePaint.isAntiAlias = true
+                shapePaint.style = Paint.Style.STROKE
+                shapePaint.color = accent
+                shapePaint.strokeWidth = 5f
+                canvas?.drawPath(path, shapePaint)
+                y += 166f
+                hairline(y)
+                drawText("1 日", MARGIN, y + 36f, 22f, MUTED)
+                drawText(days.last().day.toString() + " 日", WIDTH - MARGIN, y + 36f, 22f, MUTED, regular, Paint.Align.RIGHT)
+                y += 56f
+            }
+            if (compact) { footer(generatedAt); return }
             heatmap(report)
             if (report.isCurrentMonth) projection(report, limitCents)
             tips(report)
@@ -141,6 +177,13 @@ object WaterReportPoster {
             textPaint.color = color
             textPaint.typeface = typeface
             textPaint.textAlign = align
+            val room = when (align) {
+                Paint.Align.LEFT -> WIDTH - MARGIN - x
+                Paint.Align.RIGHT -> x - MARGIN
+                Paint.Align.CENTER -> 2f * minOf(x, WIDTH - x)
+            }
+            val measured = textPaint.measureText(value)
+            if (room > 0 && measured > room) textPaint.textSize *= room / measured
             target.drawText(value, x, baseline, textPaint)
         }
 
@@ -275,8 +318,8 @@ object WaterReportPoster {
 
         private fun section(title: String) {
             y += 42f
-            drawText(title, MARGIN, y + 30f, 30f, TEXT, bold)
-            y += 54f
+            drawText(title, MARGIN, y + 34f, 34f, TEXT, bold)
+            y += 70f
         }
 
         // ---------- 本月概览 ----------
@@ -286,6 +329,7 @@ object WaterReportPoster {
             val entries = buildList {
                 add("用水次数" to report.sessionCount.toString() + " 次")
                 report.waterText?.let { water -> add("用水量" to (water + (if (report.hasEstimatedWater) "（含估算）" else ""))) }
+                add("次均支出" to "¥ " + money(report.totalCents / report.sessionCount))
                 add("日均支出" to "¥ " + money(report.dailyAverageCents))
                 add("有支出天数" to report.activeDays.toString() + " 天 · 单日均 ¥ " + money(report.activeDailyAverageCents))
                 add(
@@ -335,9 +379,10 @@ object WaterReportPoster {
             }
             val sessionsByDay = daily.associate { it.day to it.sessions }
             val levels = heatLevels(daily)
-            val gutter = 12f
+            val gutter = 10f
             val cell = (CONTENT - gutter * 6) / 7f
 
+            val row = cell * 0.76f
             val weekdays = listOf("一", "二", "三", "四", "五", "六", "日")
             weekdays.forEachIndexed { index, label ->
                 drawText(
@@ -362,12 +407,12 @@ object WaterReportPoster {
                 week.forEachIndexed { index, day ->
                     if (day == null) return@forEachIndexed
                     val left = MARGIN + index * (cell + gutter)
-                    val rect = RectF(left, y, left + cell, y + cell)
+                    val rect = RectF(left, y, left + cell, y + row)
                     val level = levels[day] ?: 0
                     fillRound(rect, 18f, if (level == 0) SURFACE else heatColor(level))
                     if (day == today) {
                         strokeRound(
-                            RectF(left + 2f, y + 2f, left + cell - 2f, y + cell - 2f),
+                            RectF(left + 2f, y + 2f, left + cell - 2f, y + row - 2f),
                             16f,
                             2.5f,
                             if (level >= 3) WHITE else accent,
@@ -376,7 +421,7 @@ object WaterReportPoster {
                     drawText(
                         day.toString(),
                         left + cell / 2f,
-                        y + cell / 2f + 9f,
+                        y + row / 2f + 9f,
                         26f,
                         when {
                             level >= 3 -> WHITE
@@ -392,7 +437,7 @@ object WaterReportPoster {
                         drawText(
                             sessions.toString(),
                             left + cell - 12f,
-                            y + cell - 12f,
+                            y + row - 12f,
                             18f,
                             if (level >= 3) WHITE.withAlpha(0.9f) else accent,
                             medium,
@@ -400,7 +445,7 @@ object WaterReportPoster {
                         )
                     }
                 }
-                y += cell + gutter
+                y += row + gutter
             }
             y += 4f
             legend()
@@ -448,7 +493,8 @@ object WaterReportPoster {
 
         private fun metricBlock(x: Float, label: String, value: String) {
             drawText(label, x, y + 28f, 26f, MUTED)
-            drawText(value, x, y + 88f, 40f, TEXT, bold)
+            val width = measureText(value, 40f, bold).coerceAtLeast(1f)
+            drawText(value, x, y + 88f, 40f * minOf(1f, (CONTENT - 40f) / (2f * width)), TEXT, bold)
         }
 
         private fun detailRow(label: String, value: String, valueColor: Int = TEXT) {
@@ -577,10 +623,12 @@ object WaterReportPoster {
             drawText(
                 "数据来自账单，仅在本地计算 · 生成于 " +
                     generatedAt.format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")),
-                MARGIN,
+                WIDTH / 2f,
                 y + 26f,
                 24f,
                 MUTED,
+                regular,
+                Paint.Align.CENTER,
             )
             y += 54f
             drawText(

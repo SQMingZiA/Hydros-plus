@@ -56,6 +56,8 @@ fun HomeScreen(
     onNearbyDevice: (String) -> Unit = onDevice,
     onWaterReport: () -> Unit = {},
     onWallet: () -> Unit = {},
+    onMove: (String, Int) -> Unit = { _, _ -> },
+    onRefreshHome: () -> Unit = {},
     onRefreshFavorites: () -> Unit = {}
 ) {
     // 首页保持可见时定期确认收藏设备是否还在附近：蓝牙广播收不到就置灰，无需等用户操作。
@@ -69,15 +71,22 @@ fun HomeScreen(
     val glassInset = LocalLiquidGlassInset.current
     val connected = state.connectedDeviceIds.mapNotNull { id -> state.devices.find { it.id == id } }
     // 「我的设备」= 收藏过的设备（不再要求它此刻仍处于最近连接），并按收藏顺序展示。
+    val layout = experiencePrefs()
     val favorites = remember(state.devices, state.connectedDeviceIds, state.favoriteDeviceIds) {
         val pool = (state.devices + connected).distinctBy { it.id }
-        state.favoriteDeviceIds.mapNotNull { id -> pool.find { it.id == id } }
+        val ordered = state.favoriteDeviceIds.mapNotNull { id -> pool.find { it.id == id } }
+        if (layout.getBoolean("nearby", false)) ordered.sortedBy { when (it.status) {
+            DeviceStatus.AVAILABLE -> 0
+            DeviceStatus.UNKNOWN -> 1
+            DeviceStatus.BUSY -> 2
+            DeviceStatus.OFFLINE -> 3
+        } } else ordered
     }
     val today = remember { LocalDate.now() }
     val todayCount = remember(state.waterUsage, today) { todaySessions(state.waterUsage, today) }
     val session = state.session
     val name = remember(state.account.name) {
-        state.account.name.trim().takeIf { it.isNotBlank() && it != "—" }?.removeSuffix("同学").orEmpty()
+        homeDisplayName(state.account.name)
     }
     val greeting = remember { greetingOf(java.time.LocalTime.now().hour) }
     Box(Modifier.fillMaxSize()) {
@@ -98,7 +107,7 @@ fun HomeScreen(
                 greeting = greeting,
                 name = name,
                 todayCount = todayCount,
-                onRefresh = onScanNearby
+                onRefresh = { onRefreshHome(); onScanNearby() }
             )
             Spacer(Modifier.height(14.dp))
             if (session != null) {
@@ -162,31 +171,42 @@ fun HomeScreen(
                 }
                 Spacer(Modifier.height(14.dp))
             }
+            var hidden by remember { mutableStateOf(layout.getBoolean("hidden", false)) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                val limitCents = state.waterLimitCents?.takeIf { it > 0 }
-                StatCard(
-                    icon = R.drawable.ic_water,
-                    value = if (limitCents == null) "¥ " + money(state.waterUsage.totalCents)
-                    else "¥" + money(state.waterUsage.totalCents) + "/¥" + money(limitCents),
-                    label = "本月用水",
-                    modifier = Modifier.weight(1f),
-                    onClick = onWaterReport
-                )
-                StatCard(
-                    icon = R.drawable.ic_wallet,
-                    value = "¥ " + money(state.wallet.totalCents),
-                    label = "钱包余额",
-                    modifier = Modifier.weight(1f),
-                    onClick = onWallet
-                )
+                val limit = state.waterLimitCents?.takeIf { it > 0 }
+                val usage = state.waterUsage
+                val amount = if (!usage.loaded) "—" else "¥ " + money(usage.totalCents) +
+                    (limit?.let { " / " + money(it) } ?: "")
+                StatCard(R.drawable.ic_water, if (hidden) "••••" else amount,
+                    if (usage.month.isBlank() || usage.month == YearMonth.now().toString()) "本月用水" else usage.month + " 支出",
+                    Modifier.weight(1f), onClick = onWaterReport)
+                StatCard(R.drawable.ic_wallet, if (hidden) "••••" else "¥ " + money(state.wallet.totalCents),
+                    "钱包余额", Modifier.weight(1f), hidden = hidden, toggle = {
+                        hidden = !hidden
+                        layout.edit().putBoolean("hidden", hidden).apply()
+                    }, onClick = onWallet)
+            }
+            if (!hidden && layout.getBoolean("recent", false)) {
+                state.bills.filterNot { it.recharge }.maxByOrNull { it.time }?.let { bill ->
+                    Spacer(Modifier.height(10.dp))
+                    GlassPanel(onClick = onWallet, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                        InfoRow("最近消费 · " + bill.time.format(BillTimeFormat), "¥ " + money(bill.amountCents))
+                    }
+                }
             }
             // 没有收藏时整块（含分组标题）都不渲染：用户明确不要空态卡片。
-            if (favorites.isNotEmpty()) {
+            if (favorites.isNotEmpty() && layout.getBoolean("favorites", true)) {
                 SectionHeader("我的设备")
                 GlassPanel(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
                     favorites.forEachIndexed { index, device ->
                         if (index > 0) SubtleDivider(horizontalPadding = 0.dp)
-                        FavoriteDeviceRow(device, state.deviceRemarks) { onDevice(device.id) }
+                        FavoriteGestures(device, onMove, { onDevice(device.id) }) {
+                            FavoriteDeviceRow(device, state.deviceRemarks, action = {
+                                if (session == null && device.status == DeviceStatus.AVAILABLE) {
+                                    TextAction("连接", enabled = !state.working) { onDevice(device.id) }
+                                }
+                            }) { onDevice(device.id) }
+                        }
                     }
                 }
             }
@@ -309,13 +329,18 @@ private fun StatCard(
     value: String,
     label: String,
     modifier: Modifier = Modifier,
+    hidden: Boolean = false,
+    toggle: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     GlassPanel(modifier = modifier, onClick = onClick, contentPadding = PaddingValues(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconTile(icon, tone = IconTone.PRIMARY, size = 30.dp, iconSize = 16.dp)
             Spacer(Modifier.weight(1f))
-            Glyph(
+            if (toggle != null) GlassIconButton(onClick = toggle, size = 32.dp,
+                description = if (hidden) "显示金额" else "隐藏金额") {
+                Glyph(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye, modifier = Modifier.size(17.dp))
+            } else Glyph(
                 R.drawable.ic_chevron,
                 modifier = Modifier.size(14.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -336,6 +361,9 @@ private fun StatCard(
         )
     }
 }
+
+internal fun homeDisplayName(raw: String): String =
+    raw.trim().removeSuffix("同学").trim().takeUnless { it == "—" || it == "未提供姓名" }.orEmpty()
 
 /** 时段问候语。 */
 private fun greetingOf(hour: Int): String = when {
@@ -362,10 +390,15 @@ private fun todayLabel(): String {
 }
 
 @Composable
-fun WalletScreen(state: HydrosUiState, onMonth: (String) -> Unit = {}, onBillType: (BillType) -> Unit = {}, onRefresh: () -> Unit = {}, onBill: (String) -> Unit) {
+fun WalletScreen(state: HydrosUiState, onArchive: () -> Unit = {}, onMonth: (String) -> Unit = {}, onBillType: (BillType) -> Unit = {}, onRefresh: () -> Unit = {}, onBill: (String) -> Unit) {
     val haptics = rememberHydrosHaptics()
     // 底栏是悬浮玻璃，不占布局高度；列表底部必须自己让出这段空间，否则最后一条会被压住。
     val glassInset = LocalLiquidGlassInset.current
+    var search by remember(state.month, state.billType) { mutableStateOf("") }
+    val filtered = remember(state.bills, search, state.month, state.billType) {
+        state.bills.filter { it.month.toString() == state.month && it.recharge == (state.billType == BillType.RECHARGE) &&
+            listOf(it.title, it.location, it.time.toString(), money(it.amountCents)).any { v -> v.contains(search.trim(), true) } }
+    }
     val month = state.month
     val walletError = state.walletError
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -383,6 +416,7 @@ fun WalletScreen(state: HydrosUiState, onMonth: (String) -> Unit = {}, onBillTyp
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)
                         )
+                        BillTools(search, { search = it }, filtered, onArchive)
                         TextAction("刷新", onClick = onRefresh)
                     }
                     when {
@@ -416,10 +450,11 @@ fun WalletScreen(state: HydrosUiState, onMonth: (String) -> Unit = {}, onBillTyp
             if (walletError != null) item("wallet-error") {
                 InlineState("余额刷新未完成", walletError, action = "重新刷新", onAction = onRefresh)
             }
+
             billHistoryList(
                 month = month,
                 billType = state.billType,
-                bills = state.bills,
+                bills = filtered,
                 loading = state.loadingBills,
                 error = state.billsError != null,
                 errorMessage = state.billsError,
@@ -443,6 +478,7 @@ fun MineScreen(
     hasUpdate: Boolean = false,
     onFeedback: () -> Unit = {},
     onDisplay: () -> Unit = {},
+    onPreferences: () -> Unit = {},
     onRefresh: () -> Unit = {},
     onWaterReport: () -> Unit = {},
     onWaterLimit: (Long?) -> Unit = {},
@@ -535,6 +571,8 @@ fun MineScreen(
                 onClick = onDorm)
         }
         Section("个性化") {
+            MineRow("使用偏好", icon = R.drawable.ic_home, tone = IconTone.PRIMARY, onClick = onPreferences)
+            SubtleDivider()
             MineRow("反馈设置", icon = R.drawable.ic_vibration, tone = IconTone.PRIMARY, onClick = onFeedback)
             SubtleDivider()
             MineRow("显示设置", icon = R.drawable.ic_display_settings, tone = IconTone.PRIMARY, onClick = onDisplay)
@@ -697,7 +735,7 @@ private fun SummaryRow(label: String, value: String) {
 
 /** 收藏设备行：左侧圆角图标块、名称与区域、右侧状态点与箭头。 */
 @Composable
-private fun FavoriteDeviceRow(device: DeviceUi, remarks: Map<String, String>, onClick: () -> Unit) {
+private fun FavoriteDeviceRow(device: DeviceUi, remarks: Map<String, String>, action: @Composable () -> Unit, onClick: () -> Unit) {
     val haptics = rememberHydrosHaptics()
     Row(
         Modifier
@@ -708,7 +746,7 @@ private fun FavoriteDeviceRow(device: DeviceUi, remarks: Map<String, String>, on
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        IconTile(device.category.icon, tone = IconTone.PRIMARY)
+        IconTile(device.category.icon, modifier = deviceMotion(device.id), tone = IconTone.PRIMARY)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 device.displayName(remarks),
@@ -719,6 +757,7 @@ private fun FavoriteDeviceRow(device: DeviceUi, remarks: Map<String, String>, on
             Text(device.location, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         StatusDot(device.status)
+        action()
         Glyph(R.drawable.ic_chevron, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

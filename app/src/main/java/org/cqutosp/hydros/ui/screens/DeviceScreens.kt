@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
@@ -80,7 +81,7 @@ fun DeviceDetailScreen(device: DeviceUi?, state: HydrosUiState, onConnect: (Devi
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                IconTile(device.category.icon, tone = IconTone.PRIMARY, size = 44.dp, iconSize = 22.dp)
+                IconTile(device.category.icon, modifier = deviceMotion(device.id), tone = IconTone.PRIMARY, size = 44.dp, iconSize = 22.dp)
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -252,7 +253,7 @@ fun SessionScreen(session: SessionUi?, onFinish: () -> Unit, onHome: () -> Unit,
                     }
                     Text(
                         text = elapsed(seconds),
-                        style = MaterialTheme.typography.displayMedium.copy(fontSize = 56.sp, lineHeight = 62.sp),
+                        style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum", fontSize = 56.sp, lineHeight = 62.sp),
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1,
@@ -267,6 +268,10 @@ fun SessionScreen(session: SessionUi?, onFinish: () -> Unit, onHome: () -> Unit,
 
                 }
                 Spacer(Modifier.height(12.dp))
+                if (session.stage != SessionStage.USING) {
+                    Text(session.message ?: "设备状态待核实，请勿重复开启", color = Color(0xFFFFE5AE))
+                    Spacer(Modifier.height(12.dp))
+                }
                 WaterPanel {
                     WaterInfoRow("设备", session.device.displayName(remarks))
                     WaterHairline()
@@ -353,12 +358,8 @@ private fun SpinningTransition(
 }
 
 @Composable
-private fun WaterSurface(modifier: Modifier = Modifier) {
-    // 使用页整页纯色，与主按钮同一个蓝，不再有渐变或光斑。
-    val background = MaterialTheme.colorScheme.primary
-    Canvas(modifier.fillMaxSize()) {
-        drawRect(background)
-    }
+private fun WaterSurface() {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary))
 }
 
 @Composable

@@ -42,14 +42,33 @@
             </intent-filter>
         </receiver>
         <service android:name=".service.SessionWatchService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <service android:name=".ScanTile" android:icon="@drawable/ic_scan" android:label="扫码用水"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE" android:exported="true">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <receiver android:name=".ScanWidget" android:label="扫码用水" android:exported="false">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/scan_widget" />
+        </receiver>
         <activity
+            android:launchMode="singleTop"
             android:name=".MainActivity"
             android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
         </activity>
+        <activity-alias android:name=".ClassicLauncher" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_launcher" android:enabled="true" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias android:name=".NightLauncher" android:targetActivity=".MainActivity"
+            android:icon="@mipmap/ic_night" android:enabled="false" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
     </application>
 </manifest>
 

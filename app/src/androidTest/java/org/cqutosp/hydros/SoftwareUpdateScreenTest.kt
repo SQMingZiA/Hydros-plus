@@ -32,7 +32,7 @@ class SoftwareUpdateScreenTest {
         var state by mutableStateOf(AppUpdateUiState(checked = true, lastChecked = Instant.parse("2026-10-15T01:02:03Z")))
         var checks = 0; var history = 0
         ui.setContent { HydrosTheme { HydrosSnackbarProvider { HydrosPage("软件更新", onBack = {}) {
-            SoftwareUpdateScreen(state, onHistory = { history++ }) { checks++ }
+            SoftwareUpdateScreen(state, onHistory = { history++ }, onCheck = { checks++ })
         } } } }
         ui.onNodeWithText("当前已是最新版本").assertIsDisplayed()
         screenshot("latest-light")
@@ -48,7 +48,7 @@ class SoftwareUpdateScreenTest {
         var installs = 0; var continues = 0; var cancels = 0
         var theme by mutableStateOf(ThemeMode.LIGHT)
         ui.setContent { HydrosTheme(theme) { HydrosSnackbarProvider { HydrosPage("软件更新", onBack = {}) {
-            SoftwareUpdateScreen(state, onInstall = { installs++ }, onContinue = { continues++ }, onCancel = { cancels++ }) { }
+            SoftwareUpdateScreen(state, onInstall = { installs++ }, onContinue = { continues++ }, onCancel = { cancels++ }, onCheck = {})
         } } } }
         ui.onNodeWithText("2026年10月15日").assertExists()
         screenshot("available-light")

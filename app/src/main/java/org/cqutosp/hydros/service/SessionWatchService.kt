@@ -18,6 +18,8 @@ import org.cqutosp.hydros.ui.state.SessionUi
 import org.cqutosp.hydros.ui.state.sessionActionLabel
 import org.cqutosp.hydros.ui.state.sessionNotificationText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.collectLatest
+import org.cqutosp.hydros.ui.state.SessionStage
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CoroutineScope
@@ -48,10 +50,12 @@ class SessionWatchService : Service() {
 
     private fun notification(value: SessionUi? = graph.sessions.session.value): Notification {
         val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
+            this, 0, Intent(this, MainActivity::class.java).putExtra(
+                org.cqutosp.hydros.data.notify.HydrosNotifier.EXTRA_DEEP_LINK, "session"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val closeIntent = Intent(this, SessionWatchService::class.java).setAction("finish")
+            .setData(android.net.Uri.parse("hydros:finish/" + value?.startedAt))
         val close = PendingIntent.getService(
             this, 1, closeIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -63,14 +67,27 @@ class SessionWatchService : Service() {
             .setStyle(Notification.BigTextStyle().bigText(sessionNotificationText(value, graph.sessions.observation.value)))
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, value?.let(::sessionActionLabel) ?: "打开应用处理", close).build())
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .apply {
+                if (value != null) {
+                    setWhen(value.startedAt)
+                    setUsesChronometer(value.endedAt == null)
+                    addAction(Notification.Action.Builder(null, sessionActionLabel(value), close)
+                        .setAuthenticationRequired(true).build())
+                }
+            }
             .build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "finish") {
             scope.launch {
-                try { graph.restore(); graph.sessions.finish(graph.auth.credentials.value) }
+                try {
+                    graph.restore()
+                    val active = graph.sessions.session.value ?: return@launch
+                    if (intent.dataString == "hydros:finish/" + active.startedAt)
+                        graph.sessions.finish(graph.auth.credentials.value)
+                }
                 catch (error: CancellationException) { throw error }
                 catch (error: Exception) {
                     graph.sessions.reportActionFailure(error)
@@ -88,7 +105,28 @@ class SessionWatchService : Service() {
                                 if (session != null) getSystemService(NotificationManager::class.java).notify(1, notification(session))
                             }
                         }
-                        try { graph.sessionMonitor().watch {} } finally { notificationUpdates.cancel() }
+                        val reminders = launch {
+                            graph.sessions.session.collectLatest { active ->
+                                if (active == null || active.endedAt != null) return@collectLatest
+                                val prefs = getSharedPreferences("experience", MODE_PRIVATE)
+                                val uncertain = active.stage in setOf(SessionStage.OPEN_UNCONFIRMED, SessionStage.CLOSE_UNCONFIRMED)
+                                val times = if (uncertain) listOf(1) else listOf(10, 20)
+                                val since = if (uncertain) System.currentTimeMillis() else active.startedAt
+                                for (minute in times) {
+                                    kotlinx.coroutines.delay((since + minute * 60000L - System.currentTimeMillis()).coerceAtLeast(0))
+                                    val key = if (uncertain) "unknown" else "minute$minute"
+                                    if (prefs.getLong("last$key", -1) == active.startedAt || !prefs.getBoolean(key, true)) continue
+                                    if (graph.sessions.session.value != active) break
+                                    val posted = org.cqutosp.hydros.data.notify.HydrosNotifier.notify(
+                                        this@SessionWatchService, graph.store.notifications(),
+                                        org.cqutosp.hydros.data.notify.NotificationTopic.WATER,
+                                        if (uncertain) "用水状态待核实" else "用水已满 ${minute} 分钟",
+                                        "请确认是否仍在用水，停止后请核对结算状态。", 1510, "session")
+                                    if (posted) prefs.edit().putLong("last$key", active.startedAt).apply()
+                                }
+                            }
+                        }
+                        try { graph.sessionMonitor().watch {} } finally { notificationUpdates.cancel(); reminders.cancel() }
                     }
                 } finally {
                     watch = null

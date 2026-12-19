@@ -219,7 +219,11 @@ fun HoldActionHost(content: @Composable () -> Unit) {
                             translationY = bounds.center.y - hostSize.height / 2f
                         }
                     ) {
-                        Canvas(Modifier.size(24.dp)) {
+                        if (controller.completed && !reduceMotion) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp), color = foreground, strokeWidth = 2.6.dp
+                            )
+                        } else Canvas(Modifier.size(24.dp)) {
                             drawCircle(
                                 color = foreground.copy(alpha = 0.25f),
                                 radius = size.minDimension / 2f - 1.3.dp.toPx(),

@@ -25,12 +25,15 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.drawscope.scale
+import org.cqutosp.hydros.ui.components.drawLiquidBackdrop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -145,6 +148,10 @@ import org.cqutosp.hydros.ui.theme.IosTokens
 import org.cqutosp.hydros.ui.theme.LocalFeedbackSettings
 
 private data class AppDestination(val route: String, val label: String, val icon: Int, val iconOutline: Int)
+internal fun tabPosition(x: Float, width: Float, count: Int): Float =
+    (x / width.coerceAtLeast(1f) * count - 0.5f).coerceIn(0f, (count - 1).toFloat())
+
+private val LocalTabLens = compositionLocalOf<Animatable<Float, androidx.compose.animation.core.AnimationVector1D>?> { null }
 private val destinations = listOf(
     AppDestination("home", "首页", R.drawable.ic_home, R.drawable.ic_home),
     AppDestination("messages", "消息", R.drawable.ic_message_circle, R.drawable.ic_message_circle),
@@ -178,7 +185,8 @@ private fun appInfoViewModel(): AppInfoViewModel {
 
 @Composable
 fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewModel = appInfoViewModel(),
-    thirdParty: ThirdPartyViewModel = thirdPartyViewModel()) {
+    thirdParty: ThirdPartyViewModel = thirdPartyViewModel(),
+    launchRoute: String? = null, consumed: () -> Unit = {}) {
     val state by model.state.collectAsStateWithLifecycle()
     val updates by appInfo.updates.collectAsStateWithLifecycle()
     // 版本更新也走系统通知，是否提醒由「通知管理」里的版本更新开关决定。
@@ -330,6 +338,19 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
     val entry by nav.currentBackStackEntryAsState()
     val navigationRoute = entry?.destination?.route ?: "home"
     val route = navigationRoute
+    LaunchedEffect(launchRoute, state.initializing, state.signedIn, route) {
+        if (launchRoute == null || state.initializing || !state.signedIn || state.reauthentication != null ||
+            route in listOf("login", "onboarding")) return@LaunchedEffect
+        consumed()
+        val target = when {
+            launchRoute == "scan" && state.session != null -> "session"
+            launchRoute in setOf("scan", "wallet", "water/report", "about/update") -> launchRoute
+            launchRoute == "session" && state.session != null -> "session"
+            launchRoute.startsWith("message/") -> "message/" + Uri.encode(launchRoute.substringAfter("/"))
+            else -> null
+        }
+        if (target != null && target != nav.currentDestination?.route) openPage(target)
+    }
     LaunchedEffect(entry?.id, state.signedIn) {
         if (!state.signedIn || entry?.destination?.route != "device/{id}" ||
             permissionTarget?.id != entry?.arguments?.getString("id")) permissionTarget = null
@@ -412,6 +433,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
         }
         // Each destination owns its chrome so both pages retain their own bars during a back gesture.
         CompositionLocalProvider(
+            LocalTabLens provides remember { Animatable(destinations.indexOfFirst { it.route == route }.coerceAtLeast(0).toFloat()) },
             LocalHydrosWallpaper provides hydrosWallpaper,
             LocalLiquidGlassEnabled provides state.liquidGlass
         ) {
@@ -421,6 +443,8 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                 onSession = { openPage("session") })
             HoldActionHost {
                 Box(Modifier.fillMaxSize()) {
+                    androidx.compose.animation.SharedTransitionLayout {
+                    val shared = this
                     NavHost(
                         // Fading only the parent over this backplate gives a subtle 10% scrim.
                         navController = nav, startDestination = "home", modifier = Modifier.fillMaxSize().background(Color.Black).pointerInput(state.reauthentication, route) {
@@ -430,55 +454,56 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                         },
                         // Tab changes and reduced-motion navigation have no page translation.
                         enterTransition = {
-                            if (state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None
+                            if (initialState.destination.route == "session" || targetState.destination.route == "session" || state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None
+                            else if (targetState.destination.route == "scan") androidx.compose.animation.scaleIn(
+                                initialScale = 0.12f, transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.90f,0.93f),
+                                animationSpec = tween(340, easing = pageEasing)) + fadeIn(tween(180))
                             else slideInHorizontally(tween(300, easing = pageEasing)) { it }
                         },
                         exitTransition = {
-                            if (state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None
+                            if (initialState.destination.route == "session" || targetState.destination.route == "session" || state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None
                             else slideOutHorizontally(tween(300, easing = pageEasing)) { -it / 5 } +
                                 fadeOut(tween(300, easing = pageEasing), targetAlpha = 0.9f)
                         },
                         popEnterTransition = {
-                            if (state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None
+                            if (initialState.destination.route == "session" || targetState.destination.route == "session" || state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None
                             else slideInHorizontally(tween(300, easing = pageEasing)) { -it / 5 } +
                                 fadeIn(tween(300, easing = pageEasing), initialAlpha = 0.9f)
                         },
                         popExitTransition = {
-                            if (state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None
+                            if (initialState.destination.route == "session" || targetState.destination.route == "session" || state.feedback.reduceMotionEnabled || isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None
                             else slideOutHorizontally(tween(300, easing = pageEasing)) { it }
                         },
                     ) {
                         composable("home") {
+                            CompositionLocalProvider(LocalSharedDevice provides (shared to this)) {
                             val tabProgress = pageState.currentPage + pageState.currentPageOffsetFraction
                             HydrosPage("首页",
                                 titleContent = {
-                                    // HomeWalletTabs 自身会把宽度撑满标题区，所以「新版本可用」用同一
-                                    // Box 的 End 对齐叠在右侧空白处，保证一定落在可见区域内。
-                                    Box(Modifier.fillMaxWidth()) {
                                         HomeWalletTabs(progress = tabProgress, onSelect = { target ->
                                             pageScope.launch {
                                                 if (state.feedback.reduceMotionEnabled) pageState.scrollToPage(target)
                                                 else pageState.animateScrollToPage(target)
                                             }
-                                        })
+                                        }, trailing = {
                                         // 顶栏最右侧只放一个入口：未读消息优先，其次才是新版本。
                                         when {
                                             state.unreadMessageCount > 0 -> HeaderChip(
                                                 text = "收到新消息",
                                                 icon = R.drawable.ic_message_circle,
                                                 tag = "message-chip",
-                                                modifier = Modifier.align(Alignment.CenterEnd),
+                                                modifier = Modifier,
                                                 onClick = { main("messages") },
                                             )
                                             updates.hasUpdate -> HeaderChip(
                                                 text = "新版本可用",
                                                 icon = R.drawable.ic_download,
                                                 tag = "update-chip",
-                                                modifier = Modifier.align(Alignment.CenterEnd),
+                                                modifier = Modifier,
                                                 onClick = { openPage("about/update") },
                                             )
                                         }
-                                    }
+                                    })
                                 },
                                 background = if (hydrosWallpaper == null) {
                                     { org.cqutosp.hydros.ui.components.HomeBackdrop() }
@@ -496,14 +521,17 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                                         onSession = { openPage("session") },
                                         onWaterReport = { openPage("water/report") },
                                         onWallet = { openPage("wallet") },
+                                        onMove = model::moveFavorite,
+                                        onRefreshHome = model::refresh,
                                         onRefreshFavorites = model::refreshFavoriteDevices,
                                         onScanNearby = model::discoverNearby, onStopNearby = model::stopDiscovery)
-                                    else WalletScreen(state, onMonth = model::loadMonth,
+                                    else WalletScreen(state, onArchive = { openPage("archive") }, onMonth = model::loadMonth,
                                         onBillType = model::selectBillType,
                                         onRefresh = model::refresh,
                                         onBill = { billFromSession = false; openPage("bill/$it") })
                                 }
                             }
+                        }
                         }
                         composable("recharge") {
                             HydrosPage("充值",
@@ -548,6 +576,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                                         onAppearance = { openPage("appearance") },
                                         onFeedback = { openPage("feedback") },
                                         onDisplay = { openPage("display") },
+                                        onPreferences = { openPage("preferences") },
                                         onWaterReport = { openPage("water/report") },
                                         onWaterLimit = model::waterLimit,
                                         onWaterLimitPage = { openPage("water/limit") },
@@ -754,6 +783,14 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                                         thirdParty.consumeRechargeOrder()
                                     }
                                 }
+                            }
+                        }
+                        composable("preferences") {
+                            HydrosPage("使用偏好", onBack = { back() }) { ExperienceOptions() }
+                        }
+                        composable("archive") {
+                            HydrosPage("年度报告与离线账单", onBack = { back() }) {
+                                if (state.signedIn) ArchivePage(model, state)
                             }
                         }
                         composable("water/report") {
@@ -974,6 +1011,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                             }
                         }
                         composable("device/{id}") { backStack ->
+                            CompositionLocalProvider(LocalSharedDevice provides (shared to this)) {
                             val device = state.devices.find { it.id == backStack.arguments?.getString("id") }
                             HydrosPage("设备详情", onBack = { back() }) {
                                 DeviceDetailScreen(device, state, ::requestConnect, onStart = {
@@ -981,6 +1019,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                                     model.start(it)
                                 }, onSession = { openPage("session") }, onBack = { back() }, onFavorite = model::toggleFavorite, onSaveRemark = model::saveDeviceRemark)
                             }
+                        }
                         }
                         composable("scan") {
                             // 扫码页自带沉浸式黑色外壳（返回、手电筒、取景框都在页面里），不再套 HydrosPage 的白色顶栏。
@@ -1039,6 +1078,31 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                             }
                         }
                     }
+                    }
+                    if (state.session != null && (route in listOf("mine", "messages", "recharge") || (route == "home" && pageState.currentPage == 1)) &&
+                        !state.startingWater && state.reauthentication == null) {
+                        org.cqutosp.hydros.ui.screens.SessionCapsule(state.session!!,
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = mainBarHeight + 4.dp)) {
+                            openPage("session")
+                        }
+                    }
+                    // 保留设备页及蓝牙准备任务，直到会话页接管。
+                    if ((route == "home" || route == "device/{id}") && state.signedIn && state.reauthentication == null && (state.startingWater ||
+                            (state.session != null && handledSession == null))) {
+                        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary)
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                                }
+                            }, contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(Modifier.height(16.dp))
+                                Text(if (state.session == null) "正在确认设备状态…" else "正在开启用水…",
+                                    color = MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1087,7 +1151,7 @@ internal fun HeaderChip(
 
 /** 顶部一级标签：首页 / 钱包。progress 是 pager 的连续位置（0..1），跟随手势平滑过渡。 */
 @Composable
-internal fun HomeWalletTabs(progress: Float, onSelect: (Int) -> Unit) {
+internal fun HomeWalletTabs(progress: Float, trailing: @Composable () -> Unit = {}, onSelect: (Int) -> Unit) {
     val haptics = rememberHydrosHaptics()
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -1097,15 +1161,15 @@ internal fun HomeWalletTabs(progress: Float, onSelect: (Int) -> Unit) {
     val indicatorHeight = with(density) { typography.headlineLarge.lineHeight.toDp() }
     Column(Modifier.testTag("primary-switcher")) {
     Row(
-        Modifier.height(indicatorHeight),
-        verticalAlignment = Alignment.Bottom
+        Modifier.fillMaxWidth().heightIn(min = indicatorHeight),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         listOf("首页" to 0, "钱包" to 1).forEach { (label, index) ->
             val emphasis = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
             val selected = (position >= 0.5f) == (index == 1)
             val tabInteraction = remember(index) { MutableInteractionSource() }
             Box(
-                Modifier.width(tabWidth).fillMaxHeight()
+                Modifier.width(tabWidth).height(indicatorHeight)
                     .selectable(
                         selected = selected,
                         interactionSource = tabInteraction,
@@ -1132,6 +1196,8 @@ internal fun HomeWalletTabs(progress: Float, onSelect: (Int) -> Unit) {
                 )
             }
         }
+        Spacer(Modifier.weight(1f))
+        trailing()
     }
     Box(
         Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -1173,10 +1239,18 @@ internal fun HydrosBottomBar(
     val selectedIndex = destinations.indexOfFirst { it.route == route }.coerceAtLeast(0)
     val scope = rememberCoroutineScope()
     // 激活态是一个可以拖动的液滴：位置是连续的浮点数，松手后弹性吸附到最近的标签。
-    val droplet = remember { Animatable(selectedIndex.toFloat()) }
+    val droplet = LocalTabLens.current ?: remember { Animatable(selectedIndex.toFloat()) }
     var dragging by remember { mutableStateOf(false) }
     // 拖动时的连续位置：手势回调不是挂起函数，这里同步记录，画布直接读它。
     var dragTarget by remember { mutableStateOf(selectedIndex.toFloat()) }
+    fun settleLens(index: Int) {
+        scope.launch {
+            droplet.snapTo(dragTarget)
+            dragging = false
+            if (index != selectedIndex) onNavigate(destinations[index].route)
+            else droplet.animateTo(index.toFloat(), if (reduceMotion) snap() else spring(0.72f, 520f))
+        }
+    }
     LaunchedEffect(route) {
         if (!dragging) droplet.animateTo(
             selectedIndex.toFloat(),
@@ -1189,11 +1263,11 @@ internal fun HydrosBottomBar(
         label = "glass-lift"
     )
     // 玻璃的透光率随拖动抬升变化：抬起时更透、投影更深，落下时收紧。
-    val position = if (dragging) dragTarget else droplet.value
-    val tintAlpha = (if (dark) 0.34f else 0.70f) - 0.06f * lift
-    val tintTopAlpha = (if (dark) 0.52f else 0.90f) - 0.04f * lift
-    val edgeLight = if (dark) Color.White.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.86f)
-    val edgeShade = if (dark) Color.Black.copy(alpha = 0.30f) else Color.Black.copy(alpha = 0.10f)
+    val position = (if (dragging) dragTarget else droplet.value).coerceIn(0f, destinations.lastIndex.toFloat())
+    val lag by animateFloatAsState(position, if (reduceMotion || !liquid) snap() else spring(0.85f, 720f), label = "lens-trail")
+    val strain = kotlin.math.abs(position - lag).coerceAtMost(0.65f)
+    val lensWidth = 0.80f + lift * 0.09f + strain * 0.16f
+    val lensHeight = 0.76f + lift * 0.13f - strain * 0.07f
     val brand = colors.primary
     val fabStart = lerp(brand, Color.White, if (dark) 0.16f else 0.34f)
     val fabEnd = lerp(brand, Color(0xFF6C4CF6), 0.45f)
@@ -1204,10 +1278,27 @@ internal fun HydrosBottomBar(
         // 平板等宽屏上胶囊不再拉满整行，改成靠右；手机宽度不足 560dp 时仍铺满。
         contentAlignment = Alignment.CenterEnd
     ) {
-        Row(
-            // 给手势条/三键导航留出安全距离，避免玻璃胶囊压住系统的滑动条。
-            Modifier.widthIn(max = 560.dp).fillMaxWidth().navigationBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 18.dp),
+            val fabSource = remember { MutableInteractionSource() }
+            val fabPressed by fabSource.collectIsPressedAsState()
+            val draggable = liquid && !reduceMotion
+            var held by remember(draggable) { mutableStateOf(false) }
+            var offset by remember(draggable) { mutableStateOf(Offset.Zero) }
+            val springX by animateFloatAsState(if (held) offset.x else 0f,
+                if (held || !draggable) snap() else spring(0.79f, 520f), label = "scan-x")
+            val springY by animateFloatAsState(if (held) offset.y else 0f,
+                if (held || !draggable) snap() else spring(0.82f, 540f), label = "scan-y")
+            val dx = if (held) offset.x else springX
+            val dy = if (held) offset.y else springY
+            val px = density.density
+            val distance = kotlin.math.hypot(66f * px + dx, dy) / px
+            val join = ((66f - distance) / 15f).coerceIn(0f, 1f)
+            val pressure by animateFloatAsState(
+                if (draggable && (held || fabPressed)) 1f else 0f,
+                if (reduceMotion) snap() else spring(0.68f, 530f), label = "scan-pressure")
+        Box(Modifier.widthIn(max = 560.dp).fillMaxWidth().navigationBarsPadding()
+            .padding(top = 8.dp, bottom = 18.dp)) {
+            if (liquid) FusedDock(Modifier.matchParentSize(), backdrop, dark, brand, dx, dy, pressure)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1218,56 +1309,68 @@ internal fun HydrosBottomBar(
                         scaleX = s
                         scaleY = s
                     }
-                    .shadow((4 + 3 * lift).dp, glassShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
+                    .shadow(if (liquid) 0.dp else (4 + 3 * lift).dp, glassShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.10f), spotColor = Color.Black.copy(alpha = 0.10f))
                     .clip(glassShape)
                     .onSizeChanged { capsuleWidth = it.width.toFloat() }
                     .onGloballyPositioned { capsuleOrigin = it.positionInWindow() }
                     .pointerInput(destinations) {
-                        detectDragGesturesAfterLongPress(
+                        detectDragGestures(
                             onDragStart = { offset ->
-                                val width = capsuleWidth.coerceAtLeast(1f)
-                                dragTarget = (offset.x / width * destinations.size - 0.5f).coerceIn(0f, destinations.lastIndex.toFloat())
+                                dragTarget = tabPosition(offset.x, capsuleWidth, destinations.size)
                                 dragging = true
                                 haptics.medium()
                             },
-                            onDrag = { change, amount ->
+                            onDrag = { change, _ ->
                                 change.consume()
-                                val width = capsuleWidth.coerceAtLeast(1f)
-                                val next = (position + amount.x / width * destinations.size)
-                                    .coerceIn(0f, destinations.lastIndex.toFloat())
+                                val next = tabPosition(change.position.x, capsuleWidth, destinations.size)
+                                if (next.roundToInt() != dragTarget.roundToInt()) haptics.light()
                                 dragTarget = next
                             },
-                            onDragEnd = {
-                                dragging = false
-                                val target = dragTarget.roundToInt().coerceIn(0, destinations.lastIndex)
-                                scope.launch {
-                                    droplet.snapTo(dragTarget)
-                                    droplet.animateTo(
-                                        target.toFloat(),
-                                        if (reduceMotion) snap() else spring(dampingRatio = 0.55f, stiffness = 420f),
-                                    )
-                                    if (destinations[target].route != route) {
-                                        haptics.medium()
-                                        onNavigate(destinations[target].route)
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                dragging = false
-                                scope.launch {
-                                    droplet.animateTo(
-                                        selectedIndex.toFloat(),
-                                        if (reduceMotion) snap() else spring(dampingRatio = 0.6f, stiffness = 400f),
-                                    )
-                                }
-                            }
+                            onDragEnd = { settleLens(dragTarget.roundToInt()) },
+                            onDragCancel = { settleLens(selectedIndex) }
                         )
                     }
             ) {
+                if (liquid) {
+                    Canvas(Modifier.matchParentSize().blur(3.dp)) {
+                        val tab = size.width / destinations.size
+                        val pivot = Offset((position + 0.5f) * tab, center.y)
+                        val radius = size.height * lensHeight / 2f
+                        val half = tab * lensWidth / 2f
+                        val panel = capsulePath(size.width, size.height)
+                        // 三层同心裁剪，边缘折射强于中心。复用同一背景层，不截屏。
+                        repeat(3) { ring ->
+                            val inset = ring * 1.65.dp.toPx()
+                            val r = (radius - inset).coerceAtLeast(1f)
+                            val dx = (half - inset).coerceAtLeast(1f)
+                            val lens = androidx.compose.ui.graphics.Path().apply {
+                                addRoundRect(androidx.compose.ui.geometry.RoundRect(
+                                    pivot.x - dx, pivot.y - r, pivot.x + dx, pivot.y + r,
+                                    androidx.compose.ui.geometry.CornerRadius(r)))
+                            }
+                            clipPath(lens) {
+                                scale(1.08f + (2 - ring) * 0.095f + lift * 0.07f, pivot) {
+                                    drawLiquidBackdrop(backdrop, capsuleOrigin, panel)
+                                }
+                            }
+                        }
+                    }
+                    Canvas(Modifier.matchParentSize().blur(3.dp)) {
+                        val tab = size.width / destinations.size
+                        val w = tab * lensWidth
+                        val h = size.height * lensHeight
+                        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.8f),
+                            Color.Transparent, colors.onSurface.copy(alpha = 0.18f))),
+                            topLeft = Offset((position + 0.5f) * tab - w / 2, (size.height - h) / 2),
+                            size = androidx.compose.ui.geometry.Size(w, h),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2),
+                            style = Stroke(5.dp.toPx()))
+                    }
+                }
                 Canvas(Modifier.matchParentSize()) {
                     val w = size.width
                     val h = size.height
-                    drawLiquidGlassPanel(
+                    if (!liquid) drawLiquidGlassPanel(
                         state = backdrop,
                         origin = capsuleOrigin,
                         shape = capsulePath(w, h),
@@ -1276,8 +1379,8 @@ internal fun HydrosBottomBar(
                         magnify = 1.05f
                     )
                     val tabWidth = w / destinations.size
-                    val pillWidth = tabWidth * 0.78f
-                    val pillHeight = h * 0.74f
+                    val pillWidth = tabWidth * lensWidth
+                    val pillHeight = h * lensHeight
                     val pillTop = (h - pillHeight) / 2f
                     val pillLeft = (position + 0.5f) * tabWidth - pillWidth / 2f
                     drawLiquidDroplet(
@@ -1295,27 +1398,23 @@ internal fun HydrosBottomBar(
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                     destinations.forEachIndexed { index, destination ->
                         val pressSource = remember { MutableInteractionSource() }
-                        // 药丸掠过时，图标被“挤”成胶囊形状（横向压扁、纵向拉长），并轻微上浮。
-                        val prox = if (dragging) {
-                            kotlin.math.exp(-((position - index) * (position - index)) / 0.06f)
-                        } else if (index == selectedIndex) 1f else 0f
-                        val selected = if (dragging) {
-                            kotlin.math.abs(position - index) < 0.5f
-                        } else index == selectedIndex
+                        val prox = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
+
                         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                             Box(Modifier.fillMaxWidth(0.82f).height(40.dp), contentAlignment = Alignment.Center) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.graphicsLayer {
-                                        // 只做极轻微的上浮，图标本身不缩放，避免被拉伸变形。
-                                        translationY = -1.dp.toPx() * prox
+                                        translationY = -2.dp.toPx() * prox * lift
+                                        scaleX = 1f + 0.08f * prox * lift
+                                        scaleY = scaleX
                                     }
                                 ) {
                                     Box {
                                         Glyph(
-                                            if (selected) destination.icon else destination.iconOutline,
+                                            destination.iconOutline,
                                             modifier = Modifier.size(21.dp),
-                                            tint = if (selected) colors.primary else colors.onSurfaceVariant,
+                                            tint = lerp(colors.onSurfaceVariant, colors.primary, prox),
                                             description = destination.label
                                         )
                                         // 消息标签上的未读小圆点，位置贴着图标右上角。
@@ -1333,7 +1432,7 @@ internal fun HydrosBottomBar(
                                     Text(
                                         destination.label,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) colors.primary else colors.onSurfaceVariant,
+                                        color = lerp(colors.onSurfaceVariant, colors.primary, prox),
                                         maxLines = 1
                                     )
                                 }
@@ -1356,43 +1455,48 @@ internal fun HydrosBottomBar(
                     }
                 }
             }
-            val fabSource = remember { MutableInteractionSource() }
-            val fabPressed by fabSource.collectIsPressedAsState()
-            val fabScale by animateFloatAsState(
-                targetValue = if (fabPressed && !reduceMotion) 0.93f else 1f,
-                animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.55f, stiffness = 900f),
-                label = "fab-press"
-            )
-            Box(
-                Modifier
-                    .size(56.dp)
+            Box(Modifier.size(56.dp).pointerInput(draggable) {
+                var travel = Offset.Zero
+                fun resist(value: Float, limit: Float): Float =
+                    limit * kotlin.math.tanh(value * 0.22f / limit)
+                if (draggable) detectDragGestures(
+                    onDragStart = {
+                        travel = Offset(springX, springY)
+                        offset = travel
+                        held = true
+                        haptics.light()
+                    },
+                    onDragEnd = { held = false },
+                    onDragCancel = { held = false },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        travel += amount
+                        offset = Offset(
+                            resist(travel.x, if (travel.x < 0f) 10.dp.toPx() else 4.dp.toPx()),
+                            resist(travel.y, 3.dp.toPx())
+                        )
+                    })
+            }, contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize()
                     .graphicsLayer {
-                        scaleX = fabScale
-                        scaleY = fabScale
+                        translationX = dx
+                        translationY = dy
+                        scaleX = 1f + pressure * 0.045f + join * 0.075f
+                        scaleY = 1f + pressure * 0.045f - join * 0.055f
                     }
-                    .clickable(
-                        interactionSource = fabSource,
-                        indication = null
-                    ) { haptics.light(); onScan() }
-                    .shadow(4.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
+                    .clickable(interactionSource = fabSource, indication = null) { haptics.light(); onScan() }
+                    .shadow(if (liquid) 0.dp else 4.dp, CircleShape, clip = false,
+                        ambientColor = Color.Black.copy(alpha = 0.12f), spotColor = Color.Black.copy(alpha = 0.12f))
                     .clip(CircleShape)
                     .onGloballyPositioned { fabOrigin = it.positionInWindow() }
-                    .testTag("scan-action"),
-                contentAlignment = Alignment.Center
-            ) {
-                Canvas(Modifier.matchParentSize()) {
-                    drawLiquidGlassBallTint(
-                        shape = circlePath(center, size.minDimension / 2f),
-                        center = center,
-                        radius = size.minDimension / 2f,
-                        brandStart = fabStart,
-                        brandEnd = fabEnd,
-                        dark = dark,
-                        state = backdrop,
-                        origin = fabOrigin
-                    )
+                    .testTag("scan-action"), contentAlignment = Alignment.Center) {
+                    if (!liquid) Canvas(Modifier.matchParentSize()) {
+                        drawLiquidGlassBallTint(circlePath(center, size.width / 2f), center,
+                            size.width / 2f, fabStart, fabEnd, dark, backdrop, fabOrigin)
+                    }
+                    Glyph(R.drawable.ic_scan, modifier = Modifier.size(25.dp), tint = if (liquid) brand else Color.White, description = "扫码")
                 }
-                Glyph(R.drawable.ic_scan, modifier = Modifier.size(24.dp), tint = Color.White, description = "扫码")
+            }
             }
         }
     }

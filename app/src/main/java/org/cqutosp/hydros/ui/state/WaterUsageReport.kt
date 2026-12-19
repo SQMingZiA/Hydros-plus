@@ -34,6 +34,7 @@ data class WaterUsageReport(
     val limitCents: Long? = null,
     /** 整月逐日明细，长度等于当月天数，供日历热力图使用。 */
     val dailyUsages: List<WaterDayUsage> = emptyList(),
+    val categories: Map<DeviceCategory, Int> = emptyMap(),
     /** 有支出的天数。 */
     val activeDays: Int = 0,
     /** 只按有支出天数计算的日均支出（分）。 */
@@ -229,6 +230,7 @@ data class WaterUsageReport(
                 peakHour = peak, topCategory = topCategory, firstHalfCents = firstHalf, secondHalfCents = secondHalf,
                 limitCents = limit,
                 dailyUsages = dailyUsages,
+                categories = usage.mapNotNull { it.category }.groupingBy { it }.eachCount(),
                 activeDays = activeDays,
                 activeDailyAverageCents = activeDailyAverage,
                 peakDay = peakDayUsage?.day,
