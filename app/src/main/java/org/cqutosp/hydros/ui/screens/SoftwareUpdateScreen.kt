@@ -81,7 +81,7 @@ fun SoftwareUpdateScreen(
                         SubtleDivider()
                         MineRow("发布日期", supporting = publishedDate(release.publishedAt), icon = R.drawable.ic_calendar, tone = IconTone.SECONDARY)
                         SubtleDivider()
-                        MineRow("更新来源", supporting = updateSource.label + " · " + updateSource.repository,
+                        MineRow("更新来源", supporting = release.source.label + " · " + release.source.repository,
                             icon = R.drawable.ic_refresh, tone = IconTone.NEUTRAL)
                     }
                 }

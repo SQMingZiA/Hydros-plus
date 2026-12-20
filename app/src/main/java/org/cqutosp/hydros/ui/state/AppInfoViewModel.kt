@@ -12,6 +12,7 @@ import org.cqutosp.hydros.data.update.UpdateCheckSetting
 import org.cqutosp.hydros.data.update.isNewerRelease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -35,6 +36,7 @@ data class ReleaseHistoryUiState(
 
 class AppInfoViewModel(
     private val source: AppUpdateSource = GitHubAppUpdates(),
+    private val autoCheckEnabled: () -> Boolean = UpdateCheckSetting::enabled,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(AppUpdateUiState())
     val updates = mutable.asStateFlow()
@@ -43,6 +45,9 @@ class AppInfoViewModel(
     private val detailMutable = MutableStateFlow(ReleaseHistoryUiState())
     val detail = detailMutable.asStateFlow()
     private var detailJob: Job? = null
+    private var historyJob: Job? = null
+    private var checkJob: Job? = null
+    private var checkingManually = false
 
     fun loadRelease(tag: String) {
         detailJob?.cancel()
@@ -63,12 +68,17 @@ class AppInfoViewModel(
 
     fun checkForUpdates(manual: Boolean = false) {
         // 开发者页可以把自动检测关掉：网关不可达时不必每次启动都提示失败。
-        if (!manual && !UpdateCheckSetting.enabled()) return
-        if (mutable.value.checking) return
+        if (!manual && !autoCheckEnabled()) return
+        if (mutable.value.checking) {
+            if (!manual || checkingManually) return
+            checkJob?.cancel()
+        }
+        checkingManually = manual
         mutable.value = mutable.value.copy(checking = true, error = null)
-        viewModelScope.launch {
+        checkJob = viewModelScope.launch {
             try {
-                val release = source.latest()
+                val release = if (manual) source.latestFresh() else source.latest()
+                ensureActive()
                 val hasUpdate = release?.let { isNewerRelease(it.version, BuildConfig.VERSION_NAME) } == true
                 mutable.value = mutable.value.copy(checking = false, checked = true, release = release,
                     lastChecked = Instant.now(), error = null, hasUpdate = hasUpdate)
@@ -81,19 +91,23 @@ class AppInfoViewModel(
 
     /** 更新源切换后：清掉旧源结果，立即用新源重查最新版本与历史列表。 */
     fun onSourceChanged() {
+        checkJob?.cancel()
+        historyJob?.cancel()
         detailJob?.cancel()
         mutable.value = mutable.value.copy(checking = false, checked = false, release = null, error = null, hasUpdate = false)
         historyMutable.value = ReleaseHistoryUiState()
         detailMutable.value = ReleaseHistoryUiState()
-        checkForUpdates()
+        checkForUpdates(manual = true)
         loadHistory(refresh = true)
     }
 
-    /** 关闭自动检测时清掉上一次的失败提示，避免残留的错误条继续弹出。 */
-    fun clearError() {
-        mutable.value = mutable.value.copy(checking = false, error = null)
-        historyMutable.value = historyMutable.value.copy(error = null)
-        detailMutable.value = detailMutable.value.copy(error = null)
+    fun onAutoCheckChanged(enabled: Boolean) {
+        if (enabled) {
+            checkForUpdates()
+        } else if (!mutable.value.checking || !checkingManually) {
+            checkJob?.cancel()
+            mutable.value = mutable.value.copy(checking = false, error = null)
+        }
     }
 
     fun loadHistory(refresh: Boolean = false) {
@@ -101,9 +115,10 @@ class AppInfoViewModel(
         if (state.loading || (!refresh && !state.hasMore)) return
         val page = if (refresh) 1 else state.nextPage
         historyMutable.value = state.copy(loading = true, error = null)
-        viewModelScope.launch {
+        historyJob = viewModelScope.launch {
             try {
                 val releases = source.history(page)
+                ensureActive()
                 historyMutable.value = ReleaseHistoryUiState(loaded = true,
                     releases = ((if (refresh) emptyList() else state.releases) + releases.releases).distinctBy { it.tag },
                     nextPage = page + 1, hasMore = releases.hasMore)

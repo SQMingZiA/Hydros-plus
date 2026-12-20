@@ -81,7 +81,6 @@ import kotlinx.coroutines.*
         }
         Text("提醒需要通知权限，不会自动结束用水。", style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Section("桌面图标") { LauncherChoices() }
     }
 }
 
@@ -246,26 +245,6 @@ internal fun csvCell(value: String): String {
             }
         }
     }
-}
-
-@Composable
-private fun LauncherChoices() {
-    val context = LocalContext.current
-    val pm = context.packageManager
-    val icons = listOf("ClassicLauncher", "NightLauncher")
-    fun component(name: String) = android.content.ComponentName(context, context.packageName + "." + name)
-    var current by remember { mutableIntStateOf(if (pm.getComponentEnabledSetting(component(icons[1])) ==
-        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED) 1 else 0) }
-    SegmentedControl(listOf("经典", "深海"), current, { i ->
-        if (i != current) {
-            val name = icons[i]
-                pm.setComponentEnabledSetting(component(name), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
-                    android.content.pm.PackageManager.DONT_KILL_APP)
-                pm.setComponentEnabledSetting(component(icons[current]), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
-                    android.content.pm.PackageManager.DONT_KILL_APP)
-                current = i
-        }
-    })
 }
 
 internal val LocalSharedDevice = compositionLocalOf<Pair<SharedTransitionScope,AnimatedVisibilityScope>?> { null }

@@ -61,7 +61,7 @@ fun DeveloperScreen(
                 supporting = if (updateCheckEnabled) {
                     "启动时检查新版本；关闭后不再自动访问更新源，仍可在「软件更新」里手动检查"
                 } else {
-                    "已暂停自动检测，不会再因连不上更新源而提示失败"
+                    "自动检测已关闭，仍可在「软件更新」里手动检查"
                 },
                 icon = R.drawable.ic_download,
                 tone = IconTone.SECONDARY

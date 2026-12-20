@@ -3,13 +3,19 @@ package org.cqutosp.hydros.ui.screens
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import org.cqutosp.hydros.R
 import org.cqutosp.hydros.ui.components.IconTone
 import org.cqutosp.hydros.ui.components.MineRow
 import org.cqutosp.hydros.ui.components.PageColumn
 import org.cqutosp.hydros.ui.components.RadioRow
 import org.cqutosp.hydros.ui.components.Section
+import org.cqutosp.hydros.ui.components.SegmentedControl
 import org.cqutosp.hydros.ui.components.SubtleDivider
 import org.cqutosp.hydros.ui.theme.ThemeMode
 
@@ -44,6 +50,7 @@ fun AppearanceScreen(
                 }
             }
         }
+        Section("桌面图标") { LauncherChoices() }
         Section("个性化") {
             MineRow(
                 title = "主题色",
@@ -78,4 +85,22 @@ fun AppearanceScreen(
             )
         }
     }
+}
+@Composable
+private fun LauncherChoices() {
+    val context = LocalContext.current
+    val pm = context.packageManager
+    val icons = listOf("ClassicLauncher", "NightLauncher")
+    fun component(name: String) = android.content.ComponentName(context, context.packageName + "." + name)
+    var current by remember { mutableIntStateOf(if (pm.getComponentEnabledSetting(component(icons[1])) ==
+        android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED) 1 else 0) }
+    SegmentedControl(listOf("经典", "深海"), current, { i ->
+        if (i != current) {
+            pm.setComponentEnabledSetting(component(icons[i]), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP)
+            pm.setComponentEnabledSetting(component(icons[current]), android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP)
+            current = i
+        }
+    })
 }

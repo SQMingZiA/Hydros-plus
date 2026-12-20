@@ -1,6 +1,7 @@
 package org.cqutosp.hydros.data.update
 
 import org.cqutosp.hydros.data.feedback.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -47,6 +48,7 @@ data class ReleasePage(val releases: List<AppRelease>, val hasMore: Boolean)
 
 fun interface AppUpdateSource {
     suspend fun latest(): AppRelease?
+    suspend fun latestFresh(): AppRelease? = latest()
     suspend fun history(page: Int): ReleasePage = ReleasePage(emptyList(), false)
     suspend fun release(tag: String): AppRelease? = latest()?.takeIf { it.tag == tag }
 }
@@ -59,7 +61,10 @@ class GitHubAppUpdates(
 ) : AppUpdateSource {
     /** API 有匿名额度（本次发版已撞到 403），失败时回落到仓库里的 update.json。 */
     override suspend fun latest(): AppRelease? =
-        runCatching { latestFromApi() }.getOrNull() ?: manifest.latest()
+        updateFallback { latestFromApi() } ?: manifest.latest()
+
+    override suspend fun latestFresh(): AppRelease? =
+        updateFallback { latestFromApi() } ?: manifest.latestFresh()
 
     override suspend fun history(page: Int): ReleasePage {
         val fromApi = runCatching { historyFromApi(page) }.getOrNull()
@@ -133,7 +138,10 @@ class GiteeAppUpdates(
 ) : AppUpdateSource {
     /** 索引文件优先（Gitee 的匿名 API 很容易被限流），失败再退回 API。 */
     override suspend fun latest(): AppRelease? =
-        runCatching { manifest.latest() }.getOrNull() ?: apiLatest()
+        updateFallback { manifest.latest() } ?: apiLatest()
+
+    override suspend fun latestFresh(): AppRelease? =
+        updateFallback { manifest.latestFresh() } ?: apiLatest()
 
     override suspend fun history(page: Int): ReleasePage {
         val fromManifest = runCatching { manifest.history(page) }.getOrNull()
@@ -218,10 +226,14 @@ class DefaultAppUpdates(
     private fun fallback(): AppUpdateSource =
         if (source() == UpdateSource.GITHUB) gitee else github
 
-    override suspend fun latest(): AppRelease? {
-        val first = try { primary().latest() } catch (error: Exception) { null }
-        first?.let { return it }
-        return fallback().latest()
+    override suspend fun latest(): AppRelease? = latestAcrossSources { it.latest() }
+
+    override suspend fun latestFresh(): AppRelease? = latestAcrossSources { it.latestFresh() }
+
+    private suspend fun latestAcrossSources(query: suspend (AppUpdateSource) -> AppRelease?): AppRelease? {
+        val first = primary()
+        val second = if (first === github) gitee else github
+        return updateFallback { query(first) } ?: query(second)
     }
 
     override suspend fun history(page: Int): ReleasePage = try {
@@ -282,4 +294,11 @@ fun isNewerRelease(latest: String, installed: String): Boolean {
         if (next[index] != current[index]) return next[index] > current[index]
     }
     return '-' in installed && '-' !in latest
+}
+private inline fun <T> updateFallback(block: () -> T): T? = try {
+    block()
+} catch (error: CancellationException) {
+    throw error
+} catch (_: Exception) {
+    null
 }

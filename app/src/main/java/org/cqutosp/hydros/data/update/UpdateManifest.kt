@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
@@ -51,6 +52,8 @@ class ManifestAppUpdates(
 
     override suspend fun latest(): AppRelease? = load().firstOrNull()
 
+    override suspend fun latestFresh(): AppRelease? = load(force = true).firstOrNull()
+
     override suspend fun history(page: Int): ReleasePage {
         require(page > 0)
         val all = load()
@@ -61,19 +64,20 @@ class ManifestAppUpdates(
 
     override suspend fun release(tag: String): AppRelease? = load().firstOrNull { it.tag == tag }
 
-    private suspend fun load(): List<AppRelease> = withContext(Dispatchers.IO) {
+    private suspend fun load(force: Boolean = false): List<AppRelease> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
-        if (cached.isNotEmpty() && now - cachedAt < MANIFEST_TTL_MS) return@withContext cached
-        val fresh = fetch()
+        if (!force && cached.isNotEmpty() && now - cachedAt < MANIFEST_TTL_MS) return@withContext cached
+        val fresh = fetch(force)
         cached = fresh
         cachedAt = now
         fresh
     }
 
-    private suspend fun fetch(): List<AppRelease> = suspendCancellableCoroutine { continuation ->
+    private suspend fun fetch(force: Boolean): List<AppRelease> = suspendCancellableCoroutine { continuation ->
         val request = Request.Builder().url(manifestUrl)
             .header("Accept", "application/json")
             .header("User-Agent", "HydrosPlus-Android")
+            .apply { if (force) cacheControl(CacheControl.FORCE_NETWORK) }
             .build()
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }

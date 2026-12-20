@@ -9,6 +9,40 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppInfoViewModelTest {
+    @Test fun manualCheckAndSourceChangeRefreshWithAutomaticChecksDisabled() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            var automaticCalls = 0
+            var freshCalls = 0
+            val oldRequestCancelled = CompletableDeferred<Unit>()
+            val freshRelease = AppRelease("9.0.0", "v9.0.0", "", source = UpdateSource.GITHUB)
+            val model = AppInfoViewModel(object : AppUpdateSource {
+                override suspend fun latest(): AppRelease? {
+                    automaticCalls++
+                    return null
+                }
+                override suspend fun latestFresh(): AppRelease {
+                    if (++freshCalls == 1) {
+                        try { awaitCancellation() } finally { oldRequestCancelled.complete(Unit) }
+                    }
+                    return freshRelease
+                }
+            }, autoCheckEnabled = { false })
+            model.checkForUpdates()
+            runCurrent()
+            assertEquals(0, automaticCalls)
+            model.checkForUpdates(manual = true)
+            runCurrent()
+            assertTrue(model.updates.value.checking)
+            model.onSourceChanged()
+            advanceUntilIdle()
+            assertTrue(oldRequestCancelled.isCompleted)
+            assertEquals(2, freshCalls)
+            assertEquals(freshRelease, model.updates.value.release)
+            assertTrue(model.updates.value.hasUpdate)
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun deduplicatesChecksAndKeepsConfirmedUpdateAndTimeAfterFailure() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

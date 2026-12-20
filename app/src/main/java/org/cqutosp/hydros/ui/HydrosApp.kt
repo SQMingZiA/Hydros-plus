@@ -832,7 +832,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                             HydrosPage("软件更新", onBack = { back() }) {
                                 LaunchedEffect(Unit) { appInfo.checkForUpdates() }
                                 SoftwareUpdateScreen(updates, onHistory = { openPage("about/releases") },
-                                    onCheck = appInfo::checkForUpdates,
+                                    onCheck = { appInfo.checkForUpdates(manual = true) },
                                     updateSource = state.updateSource,
                                     onOpenUpdateSource = { openPage("about/update-source") })
                             }
@@ -873,7 +873,7 @@ fun HydrosApp(model: HydrosViewModel = hydrosViewModel(), appInfo: AppInfoViewMo
                                     updateCheckEnabled = state.updateCheckEnabled,
                                     onUpdateCheckEnabled = { enabled ->
                                         model.updateCheckEnabled(enabled)
-                                        if (!enabled) appInfo.clearError()
+                                        appInfo.onAutoCheckChanged(enabled)
                                     },
                                     onOpenLogs = { openPage("about/developer/logs") },
                                     buildInfo = listOf(

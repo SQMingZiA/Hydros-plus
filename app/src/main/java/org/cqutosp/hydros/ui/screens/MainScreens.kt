@@ -561,13 +561,13 @@ fun MineScreen(
                 },
                 onClick = onWaterReport)
             SubtleDivider()
-            MineRow("用水限额", icon = R.drawable.ic_notifications, tone = IconTone.SECONDARY,
+            MineRow("用水限额", icon = R.drawable.ic_notifications, tone = IconTone.PRIMARY,
                 onClick = onWaterLimitPage)
             SubtleDivider()
             MineRow("使用码", icon = R.drawable.ic_code, tone = IconTone.PRIMARY,
                 onClick = onUseCode)
             SubtleDivider()
-            MineRow("绑定寝室", icon = R.drawable.ic_home_outline, tone = IconTone.SECONDARY,
+            MineRow("绑定寝室", icon = R.drawable.ic_home_outline, tone = IconTone.PRIMARY,
                 onClick = onDorm)
         }
         Section("个性化") {
@@ -579,12 +579,12 @@ fun MineScreen(
             SubtleDivider()
             MineRow("通知管理", icon = R.drawable.ic_notifications, tone = IconTone.PRIMARY, onClick = onNotifications)
             SubtleDivider()
-            MineRow("应用外观", icon = R.drawable.ic_palette, tone = IconTone.SECONDARY, onClick = onAppearance)
+            MineRow("应用外观", icon = R.drawable.ic_palette, tone = IconTone.PRIMARY, onClick = onAppearance)
         }
         Section("应用与支持") {
             val updateBadge: (@Composable () -> Unit)? =
                 if (hasUpdate) { { StatusBadge("有新版本", primary = true) } } else null
-            MineRow("关于 Hydros+", icon = R.drawable.ic_info, tone = IconTone.TERTIARY,
+            MineRow("关于 Hydros+", icon = R.drawable.ic_info, tone = IconTone.PRIMARY,
                 trailing = updateBadge,
                 onClick = onAbout)
         }
