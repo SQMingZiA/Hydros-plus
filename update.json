@@ -1,6 +1,20 @@
 {
-  "generated_at": "2026-12-19T08:25:38Z",
+  "generated_at": "2026-12-20T00:54:08Z",
   "releases": [
+    {
+      "version": "1.5.7",
+      "tag": "v1.5.7",
+      "name": "Hydros+ 1.5.7",
+      "published_at": "2026-12-20T00:54:08Z",
+      "notes": "## Hydros+ 1.5.7\n\n- 「浏览器下载更新」直接打开所选 GitHub 或 Gitee 的 APK 下载链接。\n- 移除应用内安装授权流程。下载完成后，在浏览器的下载列表打开 APK，并按系统提示安装。\n- 安装包沿用原签名，支持覆盖升级。适用于 Android 12 及以上的 arm64-v8a 设备。\n\nSHA-256 `9d2de2bf5160f3abcafa64af208869e2702e2c237bf98c683a3eedef6d061c79`\n",
+      "assets": [
+        {
+          "name": "Hydros-plus-1.5.7-release.apk",
+          "size": 16577536,
+          "sha256": "9d2de2bf5160f3abcafa64af208869e2702e2c237bf98c683a3eedef6d061c79"
+        }
+      ]
+    },
     {
       "version": "1.5.6",
       "tag": "v1.5.6",
