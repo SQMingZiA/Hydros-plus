@@ -21,12 +21,10 @@ import org.cqutosp.hydros.data.storage.PreferencesHydrosStore
 import org.cqutosp.hydros.data.storage.AppDataControl
 import org.cqutosp.hydros.data.storage.AndroidAppDataControl
 import org.cqutosp.hydros.service.SessionWatchService
-import org.cqutosp.hydros.data.update.AppInstaller
 import org.cqutosp.hydros.data.update.AppUpdateSource
 import org.cqutosp.hydros.data.update.DefaultAppUpdates
 import org.cqutosp.hydros.data.update.UpdateCheckSetting
 import org.cqutosp.hydros.data.update.UpdateSourceSetting
-import org.cqutosp.hydros.data.update.AndroidUpdateManager
 import androidx.camera.camera2.Camera2Config
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.CameraXConfig
@@ -67,7 +65,6 @@ open class HydrosApplication : Application(), CameraXConfig.Provider {
     open val appUpdates: AppUpdateSource by lazy {
         DefaultAppUpdates(source = { UpdateSourceSetting.current() })
     }
-    open val appInstaller: AppInstaller by lazy { AndroidUpdateManager.get(this) }
     open val appData: AppDataControl by lazy { AndroidAppDataControl(this) }
 
     override fun getCameraXConfig(): CameraXConfig =

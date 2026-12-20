@@ -1,18 +1,14 @@
 package org.cqutosp.hydros.ui.state
 
-import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import org.cqutosp.hydros.BuildConfig
 import org.cqutosp.hydros.data.feedback.FailureOperation
 import org.cqutosp.hydros.data.feedback.failureFeedback
-import org.cqutosp.hydros.data.update.AppInstaller
 import org.cqutosp.hydros.data.update.AppRelease
 import org.cqutosp.hydros.data.update.AppUpdateSource
 import org.cqutosp.hydros.data.update.GitHubAppUpdates
-import org.cqutosp.hydros.data.update.InstallState
 import org.cqutosp.hydros.data.update.UpdateCheckSetting
-import org.cqutosp.hydros.data.update.installationError
 import org.cqutosp.hydros.data.update.isNewerRelease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -29,7 +25,6 @@ data class AppUpdateUiState(
     val error: String? = null,
     val hasUpdate: Boolean = false,
     val lastChecked: Instant? = null,
-    val install: InstallState = InstallState(),
 )
 
 data class ReleaseHistoryUiState(
@@ -40,13 +35,11 @@ data class ReleaseHistoryUiState(
 
 class AppInfoViewModel(
     private val source: AppUpdateSource = GitHubAppUpdates(),
-    private val installer: AppInstaller? = null,
 ) : ViewModel() {
     private val mutable = MutableStateFlow(AppUpdateUiState())
     val updates = mutable.asStateFlow()
     private val historyMutable = MutableStateFlow(ReleaseHistoryUiState())
     val history = historyMutable.asStateFlow()
-    private var installBusy = false
     private val detailMutable = MutableStateFlow(ReleaseHistoryUiState())
     val detail = detailMutable.asStateFlow()
     private var detailJob: Job? = null
@@ -66,22 +59,12 @@ class AppInfoViewModel(
 
     init {
         checkForUpdates()
-        installer?.let { native ->
-            // Clear the one-shot completion marker left by the previous process.
-            native.consumeInstallCompleted()
-            viewModelScope.launch {
-                native.state.collect { install ->
-                    mutable.value = mutable.value.copy(install = install)
-                }
-            }
-            viewModelScope.launch { runCatching { native.refresh() } }
-        }
     }
 
     fun checkForUpdates(manual: Boolean = false) {
         // 开发者页可以把自动检测关掉：网关不可达时不必每次启动都提示失败。
         if (!manual && !UpdateCheckSetting.enabled()) return
-        if (mutable.value.checking || mutable.value.install.phase != null) return
+        if (mutable.value.checking) return
         mutable.value = mutable.value.copy(checking = true, error = null)
         viewModelScope.launch {
             try {
@@ -93,53 +76,6 @@ class AppInfoViewModel(
             catch (error: Exception) {
                 mutable.value = mutable.value.copy(checking = false, error = failureFeedback(error, FailureOperation.UPDATE).text)
             }
-        }
-    }
-
-    /** The Activity resumed: a permission change or a finished system install may have advanced the task. */
-    fun onUpdateResumed() {
-        val native = installer ?: return
-        viewModelScope.launch { runCatching { native.refresh() } }
-    }
-
-    /** One-shot settings or system-confirmation intent, consumed by the Activity. */
-    fun takeUpdateLaunchIntent(): Intent? = installer?.takeLaunchIntent()
-
-    /** Puts a one-shot intent back when the Activity could not launch it. */
-    fun restoreUpdateLaunchIntent(intent: Intent) = installer?.restoreLaunchIntent(intent)
-
-    fun installUpdate() {
-        val release = mutable.value.release?.takeIf { mutable.value.hasUpdate } ?: return
-        val native = installer ?: return
-        installTask { native.start(release) }
-    }
-
-    fun continueInstall(launch: (Intent) -> Unit) {
-        val native = installer ?: return
-        installTask {
-            native.continueInstall()
-            native.takeLaunchIntent()?.let(launch)
-        }
-    }
-
-    fun cancelInstall() {
-        val native = installer ?: return
-        installTask { native.cancel() }
-    }
-
-    /**
-     * The installer's StateFlow is the only writer of install state; these calls just trigger it.
-     * Copying the returned snapshot here would race with newer emissions.
-     */
-    private fun installTask(block: suspend () -> Unit) {
-        if (installBusy) return
-        installBusy = true
-        viewModelScope.launch {
-            try { block() }
-            catch (error: CancellationException) { throw error }
-            catch (error: Exception) {
-                mutable.value = mutable.value.copy(install = mutable.value.install.copy(error = installationError(error)))
-            } finally { installBusy = false }
         }
     }
 

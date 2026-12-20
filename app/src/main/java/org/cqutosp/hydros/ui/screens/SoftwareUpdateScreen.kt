@@ -5,7 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,20 +30,28 @@ internal fun publishedDate(value: String?): String = value?.let {
 fun SoftwareUpdateScreen(
     updates: AppUpdateUiState,
     onHistory: () -> Unit = {},
-    onInstall: () -> Unit = {},
-    onContinue: () -> Unit = {},
-    onCancel: () -> Unit = {},
     onCheck: () -> Unit,
     updateSource: UpdateSource = UpdateSource.GITEE,
     onOpenUpdateSource: () -> Unit = {},
 ) {
     val uri = LocalUriHandler.current
     val release = updates.release
-    val install = updates.install
+    val asset = release?.installAsset(Build.SUPPORTED_ABIS.toList())
+    var browserError by rememberSaveable(asset?.url, release?.url) { mutableStateOf(false) }
+    fun openLink(url: String) {
+        browserError = false
+        try {
+            uri.openUri(url)
+        } catch (_: IllegalArgumentException) {
+            browserError = true
+        } catch (_: SecurityException) {
+            browserError = true
+        }
+    }
     PageColumn {
         when {
-            updates.checking && install.phase == null -> InlineState(title = "正在检查最新版本…", loading = true)
-            updates.hasUpdate || install.phase != null -> {
+            updates.checking -> InlineState(title = "正在检查最新版本…", loading = true)
+            updates.hasUpdate -> {
                 // 顶部当前版本：大号数字 + 状态 chip（平铺，不用卡片）
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -63,7 +72,7 @@ fun SoftwareUpdateScreen(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        StatusBadge(if (install.phase != null) "更新中" else "可更新")
+                        StatusBadge("可更新")
                     }
                 }
                 if (release != null) {
@@ -80,74 +89,25 @@ fun SoftwareUpdateScreen(
                     Section("更新内容") { Markdown(notes, Modifier.padding(16.dp)) }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    (install.error ?: updates.error)?.let {
-                        Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                    updates.error?.let { message ->
+                        Text(message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
-                    if (install.phase != null) {
-                        Column(
-                            Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    install.phase.label,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                install.percent?.let {
-                                    Text(
-                                        "${it.coerceIn(0, 100)}%",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            install.statusMessage?.let {
-                                Text(
-                                    it,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (install.percent != null) {
-                                LinearProgressIndicator(
-                                    progress = { install.percent.coerceIn(0, 100) / 100f },
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                )
-                            } else {
-                                LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)))
-                            }
-                        }
-                        when (install.phase) {
-                            InstallPhase.AWAITING_PERMISSION -> PrimaryAction("去允许安装", onClick = onContinue)
-                            InstallPhase.AWAITING_CONFIRMATION -> PrimaryAction("继续安装", onClick = onContinue)
-                            else -> Unit
-                        }
-                        if (install.canCancel) SecondaryAction("取消更新", onClick = onCancel)
-                    } else if (release?.installAsset(Build.SUPPORTED_ABIS.toList()) != null) {
-                        PrimaryAction("立即安装更新", icon = R.drawable.ic_download, onClick = onInstall)
+                    if (asset != null) {
+                        PrimaryAction("浏览器下载更新", icon = R.drawable.ic_download, onClick = { openLink(asset.url) })
+                        Text("下载后请在浏览器的下载列表中打开 APK，按系统提示安装。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
-                        Text(
-                            "当前设备没有可用的更新包。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        release?.let {
-                            SecondaryAction("前往更新", icon = R.drawable.ic_open_in_new, onClick = { uri.openUri(it.url) })
-                        }
+                        Text("当前设备没有可用的更新包。", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (install.phase == null) {
-                        TextAction("重新检查", onClick = onCheck, modifier = Modifier.align(Alignment.CenterHorizontally))
+                    release?.let {
+                        SecondaryAction("查看发布页", icon = R.drawable.ic_open_in_new, onClick = { openLink(it.url) })
                     }
+                    if (browserError) {
+                        Text("无法打开浏览器，请安装或启用浏览器后重试。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    TextAction("重新检查", onClick = onCheck, modifier = Modifier.align(Alignment.CenterHorizontally))
                 }
             }
             updates.error != null -> InlineState(
