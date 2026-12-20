@@ -1,6 +1,20 @@
 {
-  "generated_at": "2026-12-20T00:54:08Z",
+  "generated_at": "2026-12-20T01:11:13Z",
   "releases": [
+    {
+      "version": "1.5.8",
+      "tag": "v1.5.8",
+      "name": "Hydros+ 1.5.8",
+      "published_at": "2026-12-20T01:11:13Z",
+      "notes": "## Hydros+ 1.5.8\n\n- 关闭自动版本检测后，仍可在「软件更新」里点「重新检查」，直接联网获取最新版本。切换更新源后会立即刷新。\n- 「我的」页面图标统一使用主题色。\n- 「桌面图标」设置移到「我的 → 应用外观」。\n\n适用于 Android 12 及以上的 arm64-v8a 设备，沿用旧签名，可覆盖升级。\n\nSHA-256 `c5244a2c05723b529d2849f34a2e0c1ba57114d577f7570d0fe06ac9de5f20fa`\n",
+      "assets": [
+        {
+          "name": "Hydros-plus-1.5.8-release.apk",
+          "size": 16577536,
+          "sha256": "c5244a2c05723b529d2849f34a2e0c1ba57114d577f7570d0fe06ac9de5f20fa"
+        }
+      ]
+    },
     {
       "version": "1.5.7",
       "tag": "v1.5.7",
